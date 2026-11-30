@@ -57,3 +57,30 @@ ios/Secrets.xcconfig
 android/app/google-services.json
 ios/Runner/GoogleService-Info.plist
 lib/firebase_options.dart
+
+# FVM Version Cache
+.fvm/
+
+
+# Flutter
+build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Android
+android/.gradle/
+android/app/debug/
+android/app/profile/
+android/app/release/
+
+# iOS
+ios/Flutter/.last_build_id
+ios/Flutter/ephemeral/
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store
