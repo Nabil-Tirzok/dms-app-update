@@ -49,7 +49,7 @@ class _SummaryWidgetState extends State<SummaryWidget> {
               const SizedBox(width: 6),
             ],
 
-            Text(value.toString(), style: textStyle),
+            Text(value?.toString() ?? "-", style: textStyle),
           ],
         ),
       ),

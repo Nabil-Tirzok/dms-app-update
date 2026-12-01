@@ -19,6 +19,7 @@ import 'package:dms_app/widgets/app_avatar.dart';
 import 'package:dms_app/widgets/app_button.dart';
 import 'package:dms_app/widgets/app_snackbar.dart';
 import 'package:dms_app/widgets/error_popup.dart';
+import 'package:dms_app/widgets/offline_dashboard_notice.dart';
 import 'package:dms_app/widgets/qr_scanner_screen.dart';
 import 'package:dms_app/widgets/rounded_cached_image.dart';
 import 'package:flutter/material.dart';
@@ -112,7 +113,7 @@ class _DealerDashboardState extends ConsumerState<DealerDashboard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${getLocalizedGreeting(appText)}, ${data.data?.name ?? ""}',
+                      '${getLocalizedGreeting(appText)}, ${data.data?.name ?? ref.read(authProvider).name ?? "---"}',
                       style: textTheme.headlineMedium!.copyWith(
                         color: colorScheme.primary,
                         fontSize: 18,
@@ -200,6 +201,7 @@ class _DealerDashboardState extends ConsumerState<DealerDashboard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (dashboardData.isOffline) const OfflineDashboardNotice(),
                     Row(
                       children: [
                         Expanded(
@@ -218,7 +220,7 @@ class _DealerDashboardState extends ConsumerState<DealerDashboard> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                            amountValue: dashboardData.summary?.totalValue ?? 0,
+                            amountValue: dashboardData.summary?.totalValue,
                             amountValueColor: colorScheme.primary,
                             valuePrefix: "৳ ",
                             delay: 0.0,
@@ -701,7 +703,7 @@ class _DealerDashboardState extends ConsumerState<DealerDashboard> {
     required Color bgColor,
     required Text label,
     required Text title,
-    required double amountValue,
+    required double? amountValue,
     required Color amountValueColor,
     required double delay,
     String? valuePrefix = "",
@@ -741,28 +743,38 @@ class _DealerDashboardState extends ConsumerState<DealerDashboard> {
             children: [
               title,
               const SizedBox(height: 12),
-              TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0, end: amountValue),
-                duration: const Duration(milliseconds: 1500),
-                curve: Curves.easeOutExpo,
-                builder: (context, animatedValue, child) {
-                  final formattedAmount = animatedValue
-                      .toInt()
-                      .toString()
-                      .replaceAllMapped(
-                        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-                        (Match m) => '${m[1]},',
-                      );
-                  return Text(
-                    "$valuePrefix$formattedAmount$valueSuffix",
-                    style: textTheme.titleLarge!.copyWith(
-                      color: amountValueColor,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 18,
-                    ),
-                  );
-                },
-              ),
+              if (amountValue == null)
+                Text(
+                  "-",
+                  style: textTheme.titleLarge!.copyWith(
+                    color: amountValueColor,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 18,
+                  ),
+                )
+              else
+                TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: amountValue),
+                  duration: const Duration(milliseconds: 1500),
+                  curve: Curves.easeOutExpo,
+                  builder: (context, animatedValue, child) {
+                    final formattedAmount = animatedValue
+                        .toInt()
+                        .toString()
+                        .replaceAllMapped(
+                          RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+                          (Match m) => '${m[1]},',
+                        );
+                    return Text(
+                      "$valuePrefix$formattedAmount$valueSuffix",
+                      style: textTheme.titleLarge!.copyWith(
+                        color: amountValueColor,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 18,
+                      ),
+                    );
+                  },
+                ),
               const SizedBox(height: 12),
               label,
             ],

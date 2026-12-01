@@ -1,3 +1,4 @@
+import 'package:dms_app/api/api_client.dart';
 import 'package:dio/dio.dart';
 import 'package:dms_app/models/dealer_dashboard_data.dart';
 import 'package:dms_app/models/dealer_dashboard_summary.dart';
@@ -23,11 +24,17 @@ final dealerDashboardProvider = FutureProvider.autoDispose<DealerDashboardData>(
     final authInfo = ref.watch(authProvider);
     final repo = ref.read(dealerDashboardSummaryRepositoryProvider);
 
-    final Response res = await repo.getDashboardSummary(
-      token: authInfo.token,
-      dashboard: true,
-      limit: 3,
-    );
+    late final Response res;
+    try {
+      res = await repo.getDashboardSummary(
+        token: authInfo.token,
+        dashboard: true,
+        limit: 3,
+      );
+    } on DioException catch (error) {
+      if (!ApiClient.isConnectionFailure(error)) rethrow;
+      return DealerDashboardData(isOffline: true);
+    }
     final data = res.data;
 
     return DealerDashboardData(

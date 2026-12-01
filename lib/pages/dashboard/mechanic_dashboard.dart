@@ -14,6 +14,7 @@ import 'package:dms_app/widgets/api_loader.dart';
 import 'package:dms_app/widgets/app_avatar.dart';
 import 'package:dms_app/widgets/app_snackbar.dart';
 import 'package:dms_app/widgets/error_popup.dart';
+import 'package:dms_app/widgets/offline_dashboard_notice.dart';
 import 'package:dms_app/widgets/qr_scanner_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -93,7 +94,7 @@ class _DealerDashboardState extends ConsumerState<MechaDashboard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${getLocalizedGreeting(appText)}, ${data.data?.name ?? ""}',
+                      '${getLocalizedGreeting(appText)}, ${data.data?.name ?? ref.read(authProvider).name ?? ""}',
                       style: textTheme.headlineMedium!.copyWith(
                         color: colorScheme.primary,
                         fontSize: 18,
@@ -176,6 +177,7 @@ class _DealerDashboardState extends ConsumerState<MechaDashboard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (dashboardData.isOffline) const OfflineDashboardNotice(),
                 Container(
                   width: double.infinity,
                   height: 180,
@@ -232,34 +234,42 @@ class _DealerDashboardState extends ConsumerState<MechaDashboard> {
                             ),
                             const Spacer(),
                             // Animated Counter
-                            TweenAnimationBuilder<double>(
-                              tween: Tween(
-                                begin: 0,
-                                end:
-                                    dashboardData.summary?.totalPoints
-                                        ?.toDouble() ??
-                                    0,
+                            if (dashboardData.summary?.totalPoints == null)
+                              Text(
+                                "-",
+                                style: textTheme.displayMedium!.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  height: 1.0,
+                                ),
+                              )
+                            else
+                              TweenAnimationBuilder<double>(
+                                tween: Tween(
+                                  begin: 0,
+                                  end: dashboardData.summary!.totalPoints!
+                                      .toDouble(),
+                                ),
+                                duration: const Duration(milliseconds: 1500),
+                                curve: Curves.easeOutExpo,
+                                builder: (context, animatedValue, child) {
+                                  final formattedAmount = animatedValue
+                                      .toInt()
+                                      .toString()
+                                      .replaceAllMapped(
+                                        RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
+                                        (Match m) => '${m[1]},',
+                                      );
+                                  return Text(
+                                    formattedAmount,
+                                    style: textTheme.displayMedium!.copyWith(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      height: 1.0,
+                                    ),
+                                  );
+                                },
                               ),
-                              duration: const Duration(milliseconds: 1500),
-                              curve: Curves.easeOutExpo,
-                              builder: (context, animatedValue, child) {
-                                final formattedAmount = animatedValue
-                                    .toInt()
-                                    .toString()
-                                    .replaceAllMapped(
-                                      RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'),
-                                      (Match m) => '${m[1]},',
-                                    );
-                                return Text(
-                                  formattedAmount,
-                                  style: textTheme.displayMedium!.copyWith(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    height: 1.0,
-                                  ),
-                                );
-                              },
-                            ),
                             const SizedBox(height: 8),
                             Text(
                               appText.dealerTapToViewRewards,

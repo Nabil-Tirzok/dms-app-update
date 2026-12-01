@@ -34,6 +34,8 @@ class DealerDashboardRepo {
         res.data?['message'] ?? "Failed to load dashboard summary",
       );
     } on DioException catch (e) {
+      if (ApiClient.isConnectionFailure(e)) rethrow;
+
       final responseData = e.response?.data;
 
       if (responseData is Map<String, dynamic>) {

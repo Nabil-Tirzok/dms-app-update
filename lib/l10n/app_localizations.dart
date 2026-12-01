@@ -2405,6 +2405,12 @@ abstract class AppLocalizations {
   /// **'Unable to connect to server. Please check the URL and try again'**
   String get connectionFailure;
 
+  /// No description provided for @offlineDashboardMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline: dashboard data is unavailable until you reconnect.'**
+  String get offlineDashboardMessage;
+
   /// No description provided for @testConnection.
   ///
   /// In en, this message translates to:

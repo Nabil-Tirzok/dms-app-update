@@ -147,14 +147,15 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
     final serverSettings = ref.read(serverProvider);
 
-    if (serverSettings.status != ServerStatus.connected) {
+    final isAuthenticated = authInfo.status == AuthStatus.authenticated;
+    if (!isAuthenticated && serverSettings.status != ServerStatus.connected) {
       Navigator.of(
         context,
       ).pushReplacement(FadeRoute(page: const ServerConnect()));
       return;
     }
 
-    final route = authInfo.status == AuthStatus.authenticated
+    final route = isAuthenticated
         ? FadeRoute(page: const MainApplayout())
         : FadeRoute(page: const LoginScreen());
 

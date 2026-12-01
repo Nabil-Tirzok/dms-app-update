@@ -1164,6 +1164,9 @@ class AppLocalizationsBn extends AppLocalizations {
   String get connectionFailure => 'সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি। অনুগ্রহ করে URL পরীক্ষা করে আবার চেষ্টা করুন';
 
   @override
+  String get offlineDashboardMessage => 'আপনি অফলাইনে আছেন। পুনরায় সংযোগ না করা পর্যন্ত ড্যাশবোর্ডের তথ্য পাওয়া যাবে না।';
+
+  @override
   String get testConnection => 'সংযোগ পরীক্ষা করুন';
 
   @override

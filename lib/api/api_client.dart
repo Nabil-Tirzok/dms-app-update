@@ -20,6 +20,16 @@ class ApiClient {
     dio.options.baseUrl = baseUrl;
   }
 
+  static bool isConnectionFailure(DioException error) {
+    return switch (error.type) {
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.sendTimeout ||
+      DioExceptionType.receiveTimeout ||
+      DioExceptionType.connectionError => true,
+      _ => false,
+    };
+  }
+
   static Future<Response> get(
     String endpoint, {
     Map<String, dynamic>? queryParameters,
@@ -112,13 +122,8 @@ class _ConnectionInterceptor extends Interceptor {
   ) async {
     final container = ApiClient.providerContainer;
 
-    if (container != null) {
-      if (err.type == DioExceptionType.connectionTimeout ||
-          err.type == DioExceptionType.connectionError ||
-          err.type == DioExceptionType.receiveTimeout) {
-        // This sets server state to offline, which is correct
-        container.read(serverProvider.notifier).markDisconnected();
-      }
+    if (container != null && ApiClient.isConnectionFailure(err)) {
+      container.read(serverProvider.notifier).markDisconnected();
     }
 
     handler.next(err);

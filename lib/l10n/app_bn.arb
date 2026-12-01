@@ -385,6 +385,7 @@
   "connectedSuccessfully": "সার্ভারের সাথে সফলভাবে সংযুক্ত হয়েছে",
   "checkingConnection": "Verifying server connection...",
   "connectionFailure": "সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি। অনুগ্রহ করে URL পরীক্ষা করে আবার চেষ্টা করুন",
+  "offlineDashboardMessage": "আপনি অফলাইনে আছেন। পুনরায় সংযোগ না করা পর্যন্ত ড্যাশবোর্ডের তথ্য পাওয়া যাবে না।",
   "testConnection": "সংযোগ পরীক্ষা করুন",
   "saveAndContinue": "সংরক্ষণ করুন ও চালিয়ে যান",
   "connectionSecurityMessage": "শুধুমাত্র আপনার কোম্পানির প্রশাসক প্রদত্ত সার্ভার URL ব্যবহার করুন। অননুমোদিত প্রবেশ কঠোরভাবে নিষিদ্ধ।",

@@ -35,6 +35,7 @@ import 'package:dms_app/widgets/app_avatar.dart';
 import 'package:dms_app/widgets/app_snackbar.dart';
 import 'package:dms_app/widgets/bar_chart.dart';
 import 'package:dms_app/widgets/error_popup.dart';
+import 'package:dms_app/widgets/offline_dashboard_notice.dart';
 import 'package:dms_app/widgets/reload.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -284,7 +285,8 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
             ),
           ),
         ),
-        data: (summary) {
+        data: (dashboardResult) {
+          final summary = dashboardResult.summary;
           double weeklyProgress = 0;
           double monthlyProgress = 0;
           final target = summary?.weeklyTargetAmount;
@@ -316,6 +318,8 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.start,
                   children: [
+                    if (dashboardResult.isOffline)
+                      const OfflineDashboardNotice(),
                     profileInfoAsync.when(
                       loading: () => CircularProgressIndicator(strokeWidth: 2),
                       error: (error, stack) => Column(
@@ -351,7 +355,7 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    '${getLocalizedGreeting(appText)}, ${data.data?.name ?? ""}',
+                                    '${getLocalizedGreeting(appText)}, ${data.data?.name ?? ref.read(authProvider).name ?? ""}',
                                     style: textTheme.bodyLarge!.copyWith(
                                       color: colorScheme.primaryContainer,
                                       fontWeight: FontWeight.w700,
@@ -456,9 +460,11 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
                                 ),
                                 const SizedBox(width: 5),
                                 Text(
-                                  IntlUtils.formatIndian(
-                                    summary?.todaysDeliveredSalesAmount,
-                                  ),
+                                  summary == null
+                                      ? "-"
+                                      : IntlUtils.formatIndian(
+                                          summary.todaysDeliveredSalesAmount,
+                                        ),
                                   style: textTheme.headlineMedium!.copyWith(
                                     color: colorScheme.primary,
                                     fontWeight: FontWeight.w800,
@@ -493,9 +499,11 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
                                   ),
                                 ),
                                 Text(
-                                  IntlUtils.formatIndian(
-                                    summary?.weeklyTargetAmount,
-                                  ),
+                                  summary == null
+                                      ? "-"
+                                      : IntlUtils.formatIndian(
+                                          summary.weeklyTargetAmount,
+                                        ),
                                   style: textTheme.bodySmall!.copyWith(
                                     color: colorScheme.tertiaryFixed,
                                   ),
@@ -514,7 +522,9 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
                                 ),
                                 Spacer(),
                                 Text(
-                                  "$weeklyProgressRounded%",
+                                  summary == null
+                                      ? "-"
+                                      : "$weeklyProgressRounded%",
                                   style: textTheme.bodySmall!.copyWith(
                                     color: colorScheme.primary,
                                     fontWeight: FontWeight.w600,
@@ -570,9 +580,11 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
                                     SizedBox(width: 5),
 
                                     Text(
-                                      IntlUtils.formatIndian(
-                                        summary?.monthlyAchievedAmount,
-                                      ),
+                                      summary == null
+                                          ? "-"
+                                          : IntlUtils.formatIndian(
+                                              summary.monthlyAchievedAmount,
+                                            ),
                                       style: textTheme.bodyLarge!.copyWith(
                                         color: colorScheme.primary,
                                         fontWeight: FontWeight.w800,
@@ -601,9 +613,11 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
                                     ),
                                     SizedBox(width: 5),
                                     Text(
-                                      IntlUtils.formatIndian(
-                                        summary?.monthlyTargetAmount,
-                                      ),
+                                      summary == null
+                                          ? "-"
+                                          : IntlUtils.formatIndian(
+                                              summary.monthlyTargetAmount,
+                                            ),
                                       style: textTheme.bodySmall!.copyWith(
                                         color: colorScheme.tertiaryFixed
                                             .withAlpha((.5 * 255).round()),
@@ -642,7 +656,9 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
                                     strokeCap: StrokeCap.round,
                                   ),
                                   Text(
-                                    "$monthlyProgressRounded%",
+                                    summary == null
+                                        ? "-"
+                                        : "$monthlyProgressRounded%",
                                     style: TextStyle(
                                       fontSize: 8,
                                       fontWeight: FontWeight.bold,
