@@ -70,6 +70,7 @@ dependencies:
   firebase_core: ^4.15.2
   firebase_remote_config: ^6.5.2
   firebase_analytics: ^12.4.2
+  connectivity_plus: ^6.1.4
 
 dev_dependencies:
   flutter_test:
