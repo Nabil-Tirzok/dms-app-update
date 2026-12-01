@@ -1,9 +1,14 @@
+import 'package:dms_app/database/local_order_database.dart';
 import 'package:dms_app/l10n/app_localizations.dart';
 import 'package:dms_app/models/order_create_response.dart';
 import 'package:dms_app/models/order_info.dart';
+import 'package:dms_app/models/server_info.dart';
+import 'package:dms_app/pages/order/offline_order_drafts.dart';
 import 'package:dms_app/pages/order/order_success.dart';
 import 'package:dms_app/providers/auth_provider.dart';
+import 'package:dms_app/providers/offline_order_provider.dart';
 import 'package:dms_app/providers/order_cart_provider.dart';
+import 'package:dms_app/providers/server_notifier.dart';
 import 'package:dms_app/repositories/product_repo.dart';
 import 'package:dms_app/utils/animated_route.dart';
 import 'package:dms_app/utils/api_response_handler.dart';
@@ -349,26 +354,71 @@ class _ConfirmOrderState extends ConsumerState<ConfirmOrder> {
                   loading: _isLoading,
                   loaderColor: colorScheme.tertiaryFixed,
                   onPressed: () async {
+                    var shouldClearCart = false;
                     try {
                       setState(() {
                         _isLoading = true;
                       });
-                      ref.read(primarySaleCartProvider.notifier).state = ref
-                          .read(primarySaleCartProvider)
-                          .copyWith(
+                      final orderToSubmit = orderInfo.copyWith(
+                        paymentType: selectedPaymentOption,
+                        deliveryDate: selectedDeliveryDate,
+                      );
+                      ref
+                          .read(primarySaleCartProvider.notifier)
+                          .setOrderDetails(
                             paymentType: selectedPaymentOption,
                             deliveryDate: selectedDeliveryDate,
                           );
+                      if (orderToSubmit.partnerId == null ||
+                          orderToSubmit.saleType == null ||
+                          !orderToSubmit.products.values.any(
+                            (product) => product.orderAmount > 0,
+                          ) ||
+                          (orderToSubmit.saleType == SaleType.secondary &&
+                              orderToSubmit.sellerPartnerId == null)) {
+                        CustomSnackBar.showError(
+                          context,
+                          'Select a valid partner and at least one product before placing the order.',
+                        );
+                        return;
+                      }
+                      final authInfo = ref.read(authProvider);
+                      final serverInfo = ref.read(serverProvider);
+                      final serverKey = LocalOrderDatabase.scopeFor(
+                        serverUrl: serverInfo.baseUrl,
+                        login: authInfo.login,
+                      );
+
+                      if (serverInfo.status != ServerStatus.connected) {
+                        await ref
+                            .read(offlineOrderRepositoryProvider)
+                            .saveDraft(
+                              serverKey: serverKey,
+                              order: orderToSubmit,
+                            );
+                        shouldClearCart = true;
+                        if (!context.mounted) return;
+                        CustomSnackBar.showSuccess(
+                          context,
+                          'Order saved as an offline draft.',
+                        );
+                        Navigator.of(context).pushReplacement(
+                          FadeRoute(page: const OfflineOrderDrafts()),
+                        );
+                        return;
+                      }
 
                       final cartRepo = ProductRepo();
                       ApiResult<OrderCreateResponse> orderCreateResponse =
                           await cartRepo.createOrder(
-                            token: ref.read(authProvider).token,
-                            orderInfo: orderInfo,
+                            token: authInfo.token,
+                            orderInfo: orderToSubmit,
                           );
+                      if (!context.mounted) return;
                       if (orderCreateResponse.isSuccess) {
                         OrderCreateResponse? orderResponse =
                             orderCreateResponse.data;
+                        shouldClearCart = true;
                         CustomSnackBar.showSuccess(
                           context,
                           "Order placed successfully. Order ID: ${orderResponse?.orderId}",
@@ -376,16 +426,35 @@ class _ConfirmOrderState extends ConsumerState<ConfirmOrder> {
                         Navigator.of(context).pushReplacement(
                           FadeRoute(
                             page: OrderSuccess(
-                              role: orderInfo.partnerRole!,
-                              partner: orderInfo.shopName ?? '',
+                              role: orderToSubmit.partnerRole!,
+                              partner: orderToSubmit.shopName ?? '',
                               totalAmount: orderResponse?.totalAmount ?? 0.0,
-                              itemCount: orderInfo.products.values.fold(
+                              itemCount: orderToSubmit.products.values.fold(
                                 0,
                                 (sum, item) => sum + item.orderAmount.toInt(),
                               ),
-                              saleType: SaleType.primary,
+                              saleType: orderToSubmit.saleType!,
                             ),
                           ),
+                        );
+                      } else if (ref.read(serverProvider).status ==
+                              ServerStatus.disconnected &&
+                          orderCreateResponse.statusCode == null) {
+                        await ref
+                            .read(offlineOrderRepositoryProvider)
+                            .saveDraft(
+                              serverKey: serverKey,
+                              order: orderToSubmit,
+                              status: 'needs_review',
+                            );
+                        shouldClearCart = true;
+                        if (!context.mounted) return;
+                        CustomSnackBar.showSuccess(
+                          context,
+                          'Connection was lost. Draft saved; verify it before syncing.',
+                        );
+                        Navigator.of(context).pushReplacement(
+                          FadeRoute(page: const OfflineOrderDrafts()),
                         );
                       } else {
                         CustomSnackBar.showError(
@@ -393,17 +462,23 @@ class _ConfirmOrderState extends ConsumerState<ConfirmOrder> {
                           orderCreateResponse.errorMessage ??
                               "Failed to place order. Please try again.",
                         );
-                        Navigator.of(
+                      }
+                    } catch (error) {
+                      if (context.mounted) {
+                        CustomSnackBar.showError(
                           context,
-                        ).popUntil((route) => route.isFirst);
+                          'Could not save or place the order: $error',
+                        );
                       }
                     } finally {
                       if (mounted) {
                         setState(() {
                           _isLoading = false;
                         });
+                        if (shouldClearCart) {
+                          ref.read(primarySaleCartProvider.notifier).clear();
+                        }
                       }
-                      ref.read(primarySaleCartProvider.notifier).clear();
                     }
                   },
                   bgColor: colorScheme.tertiaryFixed,

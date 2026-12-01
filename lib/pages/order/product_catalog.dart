@@ -1,8 +1,10 @@
 import 'package:dms_app/l10n/app_localizations.dart';
 import 'package:dms_app/models/order_info.dart';
 import 'package:dms_app/models/product_info.dart';
+import 'package:dms_app/models/server_info.dart';
 import 'package:dms_app/pages/order/cart_overview.dart';
 import 'package:dms_app/providers/order_cart_provider.dart';
+import 'package:dms_app/providers/server_notifier.dart';
 import 'package:dms_app/utils/animated_route.dart';
 import 'package:dms_app/utils/intl_utils.dart';
 import 'package:dms_app/widgets/api_loader.dart';
@@ -30,18 +32,7 @@ class _ProductCatalogState extends ConsumerState<ProductCatalog> {
   @override
   void initState() {
     super.initState();
-    Future.microtask(() {
-      ref.invalidate(catalogsProvider);
-      final catalogs = ref.read(catalogsProvider);
-
-      catalogs.whenData((items) {
-        if (items.isNotEmpty) {
-          setState(() {
-            selectedCategoryId = items.first.id;
-          });
-        }
-      });
-    });
+    Future.microtask(() => ref.invalidate(catalogsProvider));
   }
 
   @override
@@ -51,6 +42,7 @@ class _ProductCatalogState extends ConsumerState<ProductCatalog> {
     final textTheme = themeData.textTheme;
     AppLocalizations appText = AppLocalizations.of(context)!;
     OrderInfo orderInfo = ref.watch(primarySaleCartProvider);
+    final serverInfo = ref.watch(serverProvider);
     int? partnerId;
     if (widget.isSecendary) {
       partnerId = ref.read(primarySaleCartProvider).sellerPartnerId;
@@ -209,6 +201,23 @@ class _ProductCatalogState extends ConsumerState<ProductCatalog> {
                 ],
               ),
 
+              if (serverInfo.status != ServerStatus.connected)
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: colorScheme.errorContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    'Offline: showing saved products. Prices and stock may be outdated.',
+                    style: textTheme.bodySmall?.copyWith(
+                      color: colorScheme.onErrorContainer,
+                    ),
+                  ),
+                ),
+
               ref
                   .watch(catalogsProvider)
                   .when(
@@ -227,6 +236,15 @@ class _ProductCatalogState extends ConsumerState<ProductCatalog> {
                       ),
                     ),
                     data: (items) {
+                      if (items.isNotEmpty && selectedCategoryId == null) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted && selectedCategoryId == null) {
+                            setState(() {
+                              selectedCategoryId = items.first.id;
+                            });
+                          }
+                        });
+                      }
                       List<TabItem> categories = items
                           .map(
                             (item) => TabItem(

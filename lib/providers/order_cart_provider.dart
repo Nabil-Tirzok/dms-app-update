@@ -1,10 +1,14 @@
+import 'package:dms_app/database/local_order_database.dart';
 import 'package:dms_app/models/catalog_info.dart';
 import 'package:dms_app/models/order_info.dart';
 import 'package:dms_app/models/product_info.dart';
+import 'package:dms_app/models/server_info.dart';
 import 'package:dms_app/providers/auth_provider.dart';
 import 'package:dms_app/providers/paginated_list_notifier.dart';
+import 'package:dms_app/providers/server_notifier.dart';
 import 'package:dms_app/repositories/catalog_repo.dart';
 import 'package:dms_app/repositories/product_repo.dart';
+import 'package:flutter/foundation.dart';
 import 'package:dms_app/widgets/paginated_list_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
@@ -21,9 +25,17 @@ final catalogsProvider = FutureProvider.autoDispose<List<CatalogInfo>>((
   ref,
 ) async {
   final repo = ref.read(catalogsRepositoryProvider);
-  final authToken = ref.watch(authProvider).token;
+  final authInfo = ref.watch(authProvider);
+  final serverInfo = ref.watch(serverProvider);
 
-  return repo.fetchCatalogs(authToken);
+  return repo.fetchCatalogs(
+    authInfo.token,
+    cacheScope: LocalOrderDatabase.scopeFor(
+      serverUrl: serverInfo.baseUrl,
+      login: authInfo.login,
+    ),
+    preferCache: serverInfo.status != ServerStatus.connected,
+  );
 });
 
 final productsProvider = StateNotifierProvider.family
@@ -33,22 +45,28 @@ final productsProvider = StateNotifierProvider.family
       ({int? categoryId, int? partnerId})
     >((ref, params) {
       final repo = ref.read(productRepositoryProvider);
-      final authToken = ref.read(authProvider).token;
+      final authInfo = ref.watch(authProvider);
+      final serverInfo = ref.watch(serverProvider);
+      final cacheScope = LocalOrderDatabase.scopeFor(
+        serverUrl: serverInfo.baseUrl,
+        login: authInfo.login,
+      );
 
       return PaginatedListNotifier<ProductInfo>(
         limit: 10,
         fetchPage: (offset, limit) async {
           try {
-            return repo.fetchProducts(
-              token: authToken,
+            return await repo.fetchProducts(
+              token: authInfo.token,
               categoryId: params.categoryId,
               partnerId: params.partnerId,
               offset: offset,
               limit: limit,
+              cacheScope: cacheScope,
+              preferCache: serverInfo.status != ServerStatus.connected,
             );
           } catch (e, stackTrace) {
-            print('Error fetching products: $e');
-            print('Stack trace: $stackTrace');
+            debugPrint('Error fetching products: $e\n$stackTrace');
             rethrow;
           }
         },
@@ -136,6 +154,13 @@ class OrderCartNotifier extends StateNotifier<OrderInfo> {
       sellerDistrictName: null,
       sellerPhone: null,
       sellerPartnerRole: null,
+    );
+  }
+
+  void setOrderDetails({String? paymentType, DateTime? deliveryDate}) {
+    state = state.copyWith(
+      paymentType: paymentType,
+      deliveryDate: deliveryDate,
     );
   }
 
