@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:dms_app/l10n/app_localizations.dart';
 import 'package:dms_app/models/sale_order_filter.dart';
 import 'package:dms_app/models/sale_order_info.dart';
-import 'package:dms_app/pages/order/offline_order_drafts.dart';
+import 'package:dms_app/pages/order/sync_center.dart';
 import 'package:dms_app/providers/paginated_list_notifier.dart';
 import 'package:dms_app/providers/sale_provider.dart';
 import 'package:dms_app/utils/animated_route.dart';
@@ -111,9 +111,7 @@ class _SaleOrderListState extends ConsumerState<SaleOrderList> {
             tooltip: 'Offline order drafts',
             icon: const Icon(Icons.cloud_upload_outlined),
             onPressed: () {
-              Navigator.of(
-                context,
-              ).push(FadeRoute(page: const OfflineOrderDrafts()));
+              Navigator.of(context).push(FadeRoute(page: const SyncCenter()));
             },
           ),
         ],

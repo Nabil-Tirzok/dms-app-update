@@ -284,12 +284,13 @@ class LocalOrderDatabase {
     String? error,
   }) async {
     final db = await database;
+  
     await db.update(
       'offline_order_drafts',
       {
         'status': status,
+        'last_error': error,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
-        if (error != null) 'last_error': error,
       },
       where: 'id = ?',
       whereArgs: [id],

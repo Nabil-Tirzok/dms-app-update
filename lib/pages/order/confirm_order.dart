@@ -3,8 +3,8 @@ import 'package:dms_app/l10n/app_localizations.dart';
 import 'package:dms_app/models/order_create_response.dart';
 import 'package:dms_app/models/order_info.dart';
 import 'package:dms_app/models/server_info.dart';
-import 'package:dms_app/pages/order/offline_order_drafts.dart';
 import 'package:dms_app/pages/order/order_success.dart';
+import 'package:dms_app/pages/order/sync_center.dart';
 import 'package:dms_app/providers/auth_provider.dart';
 import 'package:dms_app/providers/offline_order_provider.dart';
 import 'package:dms_app/providers/order_cart_provider.dart';
@@ -402,9 +402,9 @@ class _ConfirmOrderState extends ConsumerState<ConfirmOrder> {
                           context,
                           'Order saved as an offline draft.',
                         );
-                        Navigator.of(context).pushReplacement(
-                          FadeRoute(page: const OfflineOrderDrafts()),
-                        );
+                        Navigator.of(
+                          context,
+                        ).pushReplacement(FadeRoute(page: const SyncCenter()));
                         return;
                       }
 
@@ -453,9 +453,9 @@ class _ConfirmOrderState extends ConsumerState<ConfirmOrder> {
                           context,
                           'Connection was lost. Draft saved; verify it before syncing.',
                         );
-                        Navigator.of(context).pushReplacement(
-                          FadeRoute(page: const OfflineOrderDrafts()),
-                        );
+                        Navigator.of(
+                          context,
+                        ).pushReplacement(FadeRoute(page: const SyncCenter()));
                       } else {
                         CustomSnackBar.showError(
                           context,

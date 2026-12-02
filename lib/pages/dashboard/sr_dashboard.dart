@@ -12,6 +12,7 @@ import 'package:dms_app/pages/expense/expense_home.dart';
 import 'package:dms_app/pages/leave/leave_home.dart';
 import 'package:dms_app/pages/order/secondary_dealer_list.dart';
 import 'package:dms_app/pages/order/select_partner.dart';
+import 'package:dms_app/pages/order/sync_center.dart';
 import 'package:dms_app/pages/partner_create/partner_create.dart';
 import 'package:dms_app/pages/partner_inventory/sr_stock_list.dart';
 import 'package:dms_app/pages/promotions/promotion_list.dart';
@@ -138,6 +139,13 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
         "iconBg": Color(0xFFF9DECF).withAlpha((.2 * 255).round()),
         "onTap": () =>
             Navigator.of(context).push(ScaleRoute(page: DealerPartnerList())),
+      },
+      {
+        "label": "Sync Center",
+        "icon": Icon(Icons.sync_rounded, color: colorScheme.primary, size: 30),
+        "iconBg": Color(0xFFE6F2EA),
+        "onTap": () =>
+            Navigator.of(context).push(ScaleRoute(page: const SyncCenter())),
       },
       {
         "label": appText.srDashboardPartner,
