@@ -402,9 +402,10 @@ class _ConfirmOrderState extends ConsumerState<ConfirmOrder> {
                           context,
                           'Order saved as an offline draft.',
                         );
-                        Navigator.of(
-                          context,
-                        ).pushReplacement(FadeRoute(page: const SyncCenter()));
+                        Navigator.of(context).pushAndRemoveUntil(
+                          FadeRoute(page: const SyncCenter()),
+                          (route) => route.isFirst,
+                        );
                         return;
                       }
 
@@ -423,7 +424,7 @@ class _ConfirmOrderState extends ConsumerState<ConfirmOrder> {
                           context,
                           "Order placed successfully. Order ID: ${orderResponse?.orderId}",
                         );
-                        Navigator.of(context).pushReplacement(
+                        Navigator.of(context).pushAndRemoveUntil(
                           FadeRoute(
                             page: OrderSuccess(
                               role: orderToSubmit.partnerRole!,
@@ -436,6 +437,7 @@ class _ConfirmOrderState extends ConsumerState<ConfirmOrder> {
                               saleType: orderToSubmit.saleType!,
                             ),
                           ),
+                          (route) => route.isFirst,
                         );
                       } else if (ref.read(serverProvider).status ==
                               ServerStatus.disconnected &&
@@ -453,9 +455,10 @@ class _ConfirmOrderState extends ConsumerState<ConfirmOrder> {
                           context,
                           'Connection was lost. Draft saved; verify it before syncing.',
                         );
-                        Navigator.of(
-                          context,
-                        ).pushReplacement(FadeRoute(page: const SyncCenter()));
+                        Navigator.of(context).pushAndRemoveUntil(
+                          FadeRoute(page: const SyncCenter()),
+                          (route) => route.isFirst,
+                        );
                       } else {
                         CustomSnackBar.showError(
                           context,
