@@ -4,10 +4,7 @@ import 'package:flutter/material.dart';
 class OrderDraftDetails extends StatelessWidget {
   final OfflineOrderDraft draft;
 
-  const OrderDraftDetails({
-    super.key,
-    required this.draft,
-  });
+  const OrderDraftDetails({super.key, required this.draft});
 
   static const Color _primary = Color(0xFF50349B);
   static const Color _blue = Color(0xFF2866B1);
@@ -65,16 +62,30 @@ class OrderDraftDetails extends StatelessWidget {
                 'Order Type',
                 _saleTypeLabel,
               ),
-              _buildInfoRow(
-                Icons.description_rounded,
-                'Draft ID',
-                draft.id,
-              ),
+              _buildInfoRow(Icons.description_rounded, 'Draft ID', draft.id),
               _buildInfoRow(
                 Icons.access_time_rounded,
                 'Saved Time',
                 _formatDate(draft.createdAt),
               ),
+              if (draft.attemptCount > 0)
+                _buildInfoRow(
+                  Icons.sync_rounded,
+                  'Sync Attempts',
+                  draft.attemptCount.toString(),
+                ),
+              if (draft.serverOrderId?.isNotEmpty == true)
+                _buildInfoRow(
+                  Icons.cloud_done_rounded,
+                  'Server Order ID',
+                  draft.serverOrderId!,
+                ),
+              if (draft.syncedAt != null)
+                _buildInfoRow(
+                  Icons.check_circle_outline_rounded,
+                  'Synced Time',
+                  _formatDate(draft.syncedAt!),
+                ),
               if (_text(payload['paymentType']).isNotEmpty)
                 _buildInfoRow(
                   Icons.payment_rounded,
@@ -101,11 +112,7 @@ class OrderDraftDetails extends StatelessWidget {
               _buildInfoRow(
                 Icons.person_rounded,
                 'Name',
-                _firstText(
-                  payload,
-                  ['shopName', 'partner'],
-                  draft.partnerName,
-                ),
+                _firstText(payload, ['shopName', 'partner'], draft.partnerName),
               ),
               _buildOptionalInfoRow(
                 Icons.location_on_rounded,
@@ -140,11 +147,10 @@ class OrderDraftDetails extends StatelessWidget {
                 _buildInfoRow(
                   Icons.person_rounded,
                   'Name',
-                  _firstText(
-                    payload,
-                    ['sellerShopName', 'sellerPartner'],
-                    draft.sellerName ?? '-',
-                  ),
+                  _firstText(payload, [
+                    'sellerShopName',
+                    'sellerPartner',
+                  ], draft.sellerName ?? '-'),
                 ),
                 _buildOptionalInfoRow(
                   Icons.location_on_rounded,
@@ -182,27 +188,16 @@ class OrderDraftDetails extends StatelessWidget {
                       child: Center(
                         child: Text(
                           'No product details saved',
-                          style: TextStyle(
-                            color: _textLight,
-                            fontSize: 14,
-                          ),
+                          style: TextStyle(color: _textLight, fontSize: 14),
                         ),
                       ),
                     ),
                   ]
                 : [
-                    for (int index = 0;
-                        index < products.length;
-                        index++) ...[
-                      _buildProductRow(
-                        products[index],
-                        index + 1,
-                      ),
+                    for (int index = 0; index < products.length; index++) ...[
+                      _buildProductRow(products[index], index + 1),
                       if (index != products.length - 1)
-                        const Divider(
-                          height: 22,
-                          color: _border,
-                        ),
+                        const Divider(height: 22, color: _border),
                     ],
                   ],
           ),
@@ -213,10 +208,7 @@ class OrderDraftDetails extends StatelessWidget {
             title: 'Order Summary',
             icon: Icons.account_balance_wallet_rounded,
             children: [
-              _buildSummaryRow(
-                'Subtotal',
-                _currency(subtotal),
-              ),
+              _buildSummaryRow('Subtotal', _currency(subtotal)),
               _buildSummaryRow(
                 'Discount',
                 '- ${_currency(discount)}',
@@ -251,10 +243,7 @@ class OrderDraftDetails extends StatelessWidget {
           decoration: BoxDecoration(
             shape: BoxShape.circle,
             color: _heroBackground,
-            border: Border.all(
-              color: _heroBorder,
-              width: 9,
-            ),
+            border: Border.all(color: _heroBorder, width: 9),
           ),
           child: Container(
             margin: const EdgeInsets.all(12),
@@ -262,11 +251,7 @@ class OrderDraftDetails extends StatelessWidget {
               shape: BoxShape.circle,
               color: _heroInnerBackground,
             ),
-            child: Icon(
-              _heroIcon,
-              size: 55,
-              color: _heroColor,
-            ),
+            child: Icon(_heroIcon, size: 55, color: _heroColor),
           ),
         ),
 
@@ -288,11 +273,7 @@ class OrderDraftDetails extends StatelessWidget {
         Text(
           _heroDescription,
           textAlign: TextAlign.center,
-          style: const TextStyle(
-            fontSize: 14,
-            height: 1.55,
-            color: _textLight,
-          ),
+          style: const TextStyle(fontSize: 14, height: 1.55, color: _textLight),
         ),
       ],
     );
@@ -302,6 +283,9 @@ class OrderDraftDetails extends StatelessWidget {
     switch (draft.status) {
       case 'pending_sync':
         return 'Order Saved Offline';
+
+      case 'syncing':
+        return 'Order Sync In Progress';
 
       case 'synced':
         return 'Order Synced Successfully';
@@ -322,6 +306,9 @@ class OrderDraftDetails extends StatelessWidget {
       case 'pending_sync':
         return 'Your order is saved on this device and is waiting '
             'to be synced with the server.';
+
+      case 'syncing':
+        return 'Your order is currently being submitted to the server.';
 
       case 'synced':
         return 'Your order has been successfully submitted '
@@ -344,6 +331,9 @@ class OrderDraftDetails extends StatelessWidget {
     switch (draft.status) {
       case 'pending_sync':
         return Icons.cloud_upload_rounded;
+
+      case 'syncing':
+        return Icons.sync_rounded;
 
       case 'synced':
         return Icons.cloud_done_rounded;
@@ -402,11 +392,7 @@ class OrderDraftDetails extends StatelessWidget {
                   color: const Color(0xFFEAF2FF),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(
-                  icon,
-                  color: _blue,
-                  size: 21,
-                ),
+                child: Icon(icon, color: _blue, size: 21),
               ),
               const SizedBox(width: 11),
               Expanded(
@@ -434,11 +420,7 @@ class OrderDraftDetails extends StatelessWidget {
   // INFORMATION ROW
   // ---------------------------------------------------------
 
-  Widget _buildInfoRow(
-    IconData icon,
-    String label,
-    String value,
-  ) {
+  Widget _buildInfoRow(IconData icon, String label, String value) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 7),
       child: Row(
@@ -451,11 +433,7 @@ class OrderDraftDetails extends StatelessWidget {
               color: Color(0xFFEEF5FF),
               shape: BoxShape.circle,
             ),
-            child: Icon(
-              icon,
-              color: _blue,
-              size: 19,
-            ),
+            child: Icon(icon, color: _blue, size: 19),
           ),
 
           const SizedBox(width: 10),
@@ -497,11 +475,7 @@ class OrderDraftDetails extends StatelessWidget {
     );
   }
 
-  Widget _buildOptionalInfoRow(
-    IconData icon,
-    String label,
-    Object? value,
-  ) {
+  Widget _buildOptionalInfoRow(IconData icon, String label, Object? value) {
     final text = _text(value);
 
     if (text.isEmpty) {
@@ -515,21 +489,12 @@ class OrderDraftDetails extends StatelessWidget {
   // PRODUCT ROW
   // ---------------------------------------------------------
 
-  Widget _buildProductRow(
-    Map<String, dynamic> product,
-    int index,
-  ) {
+  Widget _buildProductRow(Map<String, dynamic> product, int index) {
     final quantity = _number(product['orderAmount']);
 
-    final price = _number(
-      product['retailerPrice'] ?? product['price'],
-    );
+    final price = _number(product['retailerPrice'] ?? product['price']);
 
-    final name = _firstText(
-      product,
-      ['displayName', 'name'],
-      'Product',
-    );
+    final name = _firstText(product, ['displayName', 'name'], 'Product');
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -573,10 +538,7 @@ class OrderDraftDetails extends StatelessWidget {
 
               Text(
                 '${_formatQuantity(quantity)} × ${_currency(price)}',
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: _textLight,
-                ),
+                style: const TextStyle(fontSize: 12, color: _textLight),
               ),
             ],
           ),
@@ -616,8 +578,7 @@ class OrderDraftDetails extends StatelessWidget {
               label,
               style: TextStyle(
                 fontSize: emphasized ? 16 : 14,
-                fontWeight:
-                    emphasized ? FontWeight.w800 : FontWeight.w500,
+                fontWeight: emphasized ? FontWeight.w800 : FontWeight.w500,
                 color: emphasized ? _textDark : _textLight,
               ),
             ),
@@ -628,8 +589,7 @@ class OrderDraftDetails extends StatelessWidget {
             style: TextStyle(
               fontSize: emphasized ? 19 : 14,
               fontWeight: FontWeight.w800,
-              color: valueColor ??
-                  (emphasized ? _primary : _textDark),
+              color: valueColor ?? (emphasized ? _primary : _textDark),
             ),
           ),
         ],
@@ -650,9 +610,7 @@ class OrderDraftDetails extends StatelessWidget {
       decoration: BoxDecoration(
         color: statusColor.withAlpha(15),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: statusColor.withAlpha(55),
-        ),
+        border: Border.all(color: statusColor.withAlpha(55)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -664,71 +622,84 @@ class OrderDraftDetails extends StatelessWidget {
               color: statusColor.withAlpha(25),
               shape: BoxShape.circle,
             ),
-            child: Icon(
-              _statusIcon,
-              color: statusColor,
-              size: 23,
-            ),
+            child: Icon(_statusIcon, color: statusColor, size: 23),
           ),
 
           const SizedBox(width: 12),
 
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const SizedBox(height: 4),
-      
-            Text(
-              _statusLabel,
-              style: TextStyle(
-                fontSize: 16,
-                color: statusColor,
-                fontWeight: FontWeight.w800,
-              ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 4),
+
+                Text(
+                  _statusLabel,
+                  style: TextStyle(
+                    fontSize: 16,
+                    color: statusColor,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+
+                if (draft.serverOrderId?.isNotEmpty == true) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Server order ID: ${draft.serverOrderId}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: _textDark,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+
+                if (draft.syncedAt != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Synced: ${_formatDate(draft.syncedAt!)}',
+                    style: const TextStyle(fontSize: 12, color: _textLight),
+                  ),
+                ],
+
+                if (draft.status == 'needs_review') ...[
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Check whether this order reached the server '
+                    'before retrying.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _textLight,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+
+                if (draft.status == 'failed') ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    error.isNotEmpty
+                        ? error
+                        : 'No failure reason was recorded. '
+                              'Check the application logs for details.',
+                    softWrap: true,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      height: 1.5,
+                      color: Colors.red,
+                    ),
+                  ),
+                ] else if (error.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    error,
+                    softWrap: true,
+                    style: const TextStyle(fontSize: 12, color: Colors.red),
+                  ),
+                ],
+              ],
             ),
-      
-            if (draft.status == 'needs_review') ...[
-              const SizedBox(height: 6),
-              const Text(
-                'Check whether this order reached the server '
-                'before retrying.',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: _textLight,
-                  height: 1.4,
-                ),
-              ),
-            ],
-      
-            if (draft.status == 'failed') ...[
-              const SizedBox(height: 10),
-              Text(
-                error.isNotEmpty
-                    ? error
-                    : 'No failure reason was recorded. '
-                        'Check the application logs for details.',
-                softWrap: true,
-                style: const TextStyle(
-                  fontSize: 12,
-                  height: 1.5,
-                  color: Colors.red,
-                ),
-              ),
-            ] else if (error.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Text(
-                error,
-                softWrap: true,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Colors.red,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
+          ),
         ],
       ),
     );
@@ -784,8 +755,7 @@ class OrderDraftDetails extends StatelessWidget {
     switch (draft.status) {
       case 'pending_sync':
         return 'This order is securely stored on your device '
-            'and is waiting to sync with the server. '
-            'It will be uploaded when synchronization is available.';
+            'and is waiting to sync with the server. ';
 
       case 'synced':
         return 'This order has been successfully synchronized '
@@ -795,11 +765,6 @@ class OrderDraftDetails extends StatelessWidget {
         return 'This order could not be synchronized. '
             'Review the failure reason above before attempting '
             'to submit the order again.';
-
-      case 'needs_review':
-        return 'The synchronization result could not be confirmed. '
-            'Check the order on the server before retrying to '
-            'avoid creating a duplicate order.';
 
       default:
         return 'This screen displays the saved order information '
@@ -896,6 +861,9 @@ class OrderDraftDetails extends StatelessWidget {
       case 'pending_sync':
         return 'Pending Sync';
 
+      case 'syncing':
+        return 'Syncing';
+
       case 'synced':
         return 'Synced Successfully';
 
@@ -915,6 +883,9 @@ class OrderDraftDetails extends StatelessWidget {
       case 'pending_sync':
         return const Color(0xFFFF8500);
 
+      case 'syncing':
+        return _primary;
+
       case 'needs_review':
         return const Color(0xFF6040B5);
 
@@ -933,6 +904,9 @@ class OrderDraftDetails extends StatelessWidget {
     switch (draft.status) {
       case 'pending_sync':
         return Icons.cloud_upload_rounded;
+
+      case 'syncing':
+        return Icons.sync_rounded;
 
       case 'needs_review':
         return Icons.visibility_rounded;
@@ -966,9 +940,7 @@ class OrderDraftDetails extends StatelessWidget {
   }
 
   String get _saleTypeLabel {
-    return draft.saleType == 'secondary'
-        ? 'Secondary Order'
-        : 'Primary Order';
+    return draft.saleType == 'secondary' ? 'Secondary Order' : 'Primary Order';
   }
 
   String _firstText(
@@ -1004,9 +976,7 @@ class OrderDraftDetails extends StatelessWidget {
   }
 
   String _formatQuantity(double value) {
-    return value == value.roundToDouble()
-        ? value.toInt().toString()
-        : '$value';
+    return value == value.roundToDouble() ? value.toInt().toString() : '$value';
   }
 
   String _formatDate(DateTime date) {

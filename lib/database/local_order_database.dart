@@ -23,6 +23,10 @@ class OfflineOrderDraft {
   final int itemCount;
   final String status;
   final String? lastError;
+  final String? serverOrderId;
+  final DateTime? syncedAt;
+  final int attemptCount;
+  final DateTime? lastAttemptAt;
   final DateTime createdAt;
   final Map<String, dynamic> payload;
 
@@ -34,6 +38,10 @@ class OfflineOrderDraft {
     required this.itemCount,
     required this.status,
     required this.lastError,
+    this.serverOrderId,
+    this.syncedAt,
+    this.attemptCount = 0,
+    this.lastAttemptAt,
     required this.createdAt,
     required this.payload,
   });
@@ -54,7 +62,7 @@ class LocalOrderDatabase {
     final path = p.join(await getDatabasesPath(), 'dms_local_orders.db');
     return openDatabase(
       path,
-      version: 1,
+      version: 2,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
       onCreate: (db, version) async {
         await db.execute('''
@@ -120,6 +128,10 @@ class LocalOrderDatabase {
             item_count INTEGER NOT NULL,
             status TEXT NOT NULL,
             last_error TEXT,
+            server_order_id TEXT,
+            synced_at TEXT,
+            attempt_count INTEGER NOT NULL DEFAULT 0,
+            last_attempt_at TEXT,
             payload TEXT NOT NULL,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
@@ -129,6 +141,22 @@ class LocalOrderDatabase {
           CREATE INDEX offline_order_drafts_status
           ON offline_order_drafts (server_key, status, created_at)
         ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute(
+            'ALTER TABLE offline_order_drafts ADD COLUMN server_order_id TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE offline_order_drafts ADD COLUMN synced_at TEXT',
+          );
+          await db.execute(
+            'ALTER TABLE offline_order_drafts ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0',
+          );
+          await db.execute(
+            'ALTER TABLE offline_order_drafts ADD COLUMN last_attempt_at TEXT',
+          );
+        }
       },
     );
   }
@@ -282,19 +310,74 @@ class LocalOrderDatabase {
     required String id,
     required String status,
     String? error,
+    String? serverOrderId,
+    DateTime? syncedAt,
+    String? expectedStatus,
   }) async {
     final db = await database;
-  
     await db.update(
       'offline_order_drafts',
       {
         'status': status,
         'last_error': error,
+        'server_order_id': serverOrderId,
+        'synced_at': syncedAt?.toUtc().toIso8601String(),
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       },
-      where: 'id = ?',
-      whereArgs: [id],
+      where: expectedStatus == null ? 'id = ?' : 'id = ? AND status = ?',
+      whereArgs: expectedStatus == null ? [id] : [id, expectedStatus],
     );
+  }
+
+  Future<bool> claimOrderDraftForSync(String id) async {
+    final db = await database;
+    final now = DateTime.now().toUtc().toIso8601String();
+    final changedRows = await db.rawUpdate(
+      '''
+      UPDATE offline_order_drafts
+      SET status = 'syncing',
+          attempt_count = attempt_count + 1,
+          last_attempt_at = ?,
+          last_error = NULL,
+          updated_at = ?
+      WHERE id = ? AND status IN ('pending_sync', 'failed')
+      ''',
+      [now, now, id],
+    );
+    return changedRows == 1;
+  }
+
+  Future<int> markInterruptedOrderDraftsForReview({
+    required String serverKey,
+    required Set<String> activeDraftIds,
+  }) async {
+    final db = await database;
+    final activeIds = activeDraftIds.toList();
+    final activeFilter = activeIds.isEmpty
+        ? ''
+        : ' AND id NOT IN (${List.filled(activeIds.length, '?').join(',')})';
+    return db.update(
+      'offline_order_drafts',
+      {
+        'status': 'needs_review',
+        'last_error':
+            'A previous sync was interrupted. Verify the order on the server before retrying.',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: "server_key = ? AND status = 'syncing'$activeFilter",
+      whereArgs: [serverKey, ...activeIds],
+    );
+  }
+
+  Future<List<OfflineOrderDraft>> getOrderDraftsToSync(String serverKey) async {
+    final db = await database;
+    final rows = await db.query(
+      'offline_order_drafts',
+      where: "server_key = ? AND status IN ('pending_sync', 'failed')",
+      whereArgs: [serverKey],
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(_offlineOrderDraftFromRow).toList();
   }
 
   Future<void> cacheProducts({
@@ -453,22 +536,25 @@ class LocalOrderDatabase {
       whereArgs: [serverKey],
       orderBy: 'created_at DESC',
     );
-    return rows
-        .map(
-          (row) => OfflineOrderDraft(
-            id: row['id'] as String,
-            saleType: row['sale_type'] as String,
-            partnerName: row['partner_name'] as String,
-            sellerName: row['seller_name'] as String?,
-            itemCount: row['item_count'] as int,
-            status: row['status'] as String,
-            lastError: row['last_error'] as String?,
-            createdAt: DateTime.parse(row['created_at'] as String),
-            payload:
-                jsonDecode(row['payload'] as String) as Map<String, dynamic>,
-          ),
-        )
-        .toList();
+    return rows.map(_offlineOrderDraftFromRow).toList();
+  }
+
+  OfflineOrderDraft _offlineOrderDraftFromRow(Map<String, Object?> row) {
+    return OfflineOrderDraft(
+      id: row['id'] as String,
+      saleType: row['sale_type'] as String,
+      partnerName: row['partner_name'] as String,
+      sellerName: row['seller_name'] as String?,
+      itemCount: row['item_count'] as int,
+      status: row['status'] as String,
+      lastError: row['last_error'] as String?,
+      serverOrderId: row['server_order_id'] as String?,
+      syncedAt: DateTime.tryParse(row['synced_at'] as String? ?? ''),
+      attemptCount: row['attempt_count'] as int? ?? 0,
+      lastAttemptAt: DateTime.tryParse(row['last_attempt_at'] as String? ?? ''),
+      createdAt: DateTime.parse(row['created_at'] as String),
+      payload: jsonDecode(row['payload'] as String) as Map<String, dynamic>,
+    );
   }
 
   Future<void> deleteOrderDraft(String id) async {

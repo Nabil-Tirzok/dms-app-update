@@ -1,9 +1,14 @@
 import 'package:dms_app/database/local_order_database.dart';
+import 'package:dms_app/models/auth_info.dart';
+import 'package:dms_app/models/server_info.dart';
 import 'package:dms_app/pages/order/order_draft_details.dart';
+import 'package:dms_app/providers/auth_provider.dart';
 import 'package:dms_app/providers/offline_order_provider.dart';
-import 'package:dms_app/widgets/app_button.dart';
-import 'package:dms_app/widgets/app_top_filter.dart';
+import 'package:dms_app/providers/server_notifier.dart';
 import 'package:dms_app/utils/animated_route.dart';
+import 'package:dms_app/widgets/app_button.dart';
+import 'package:dms_app/widgets/app_snackbar.dart';
+import 'package:dms_app/widgets/app_top_filter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -16,6 +21,7 @@ class SyncCenter extends ConsumerStatefulWidget {
 
 class _SyncCenterState extends ConsumerState<SyncCenter> {
   String? _selectedStatus;
+  bool _isSyncing = false;
 
   @override
   Widget build(BuildContext context) {
@@ -45,9 +51,10 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
         child: Padding(
           padding: const EdgeInsets.all(15),
           child: AppButton(
-            label: 'Sync Now',
+            label: _isSyncing ? 'Syncing orders...' : 'Sync Now',
             icon: Icons.sync_rounded,
-            onPressed: null,
+            loading: _isSyncing,
+            onPressed: _syncOrders,
             height: 52,
             bgColor: colorScheme.tertiaryFixed,
             disabledBgColor: colorScheme.tertiaryFixed,
@@ -67,7 +74,9 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
             padding: const EdgeInsets.all(24),
             child: Text(
               'Could not load offline drafts: $error',
-              style: textTheme.bodyMedium!.copyWith(color: colorScheme.error),
+              style: textTheme.bodyMedium!.copyWith(
+                color: colorScheme.error,
+              ),
             ),
           ),
         ),
@@ -76,8 +85,8 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
           final filteredItems = _selectedStatus == null
               ? items
               : items
-                    .where((draft) => draft.status == _selectedStatus)
-                    .toList();
+                  .where((draft) => draft.status == _selectedStatus)
+                  .toList();
 
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -87,49 +96,42 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
               // ==========================================
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    const spacing = 10.0;
-                    final cardWidth =
-                        (constraints.maxWidth - (spacing * 2)) / 3;
-
-                    final cards = [
-                      _buildStatCard(
-                        'Pending Sync',
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _buildStatCard(
+                        'Pending',
                         _countStatus(items, 'pending_sync'),
                         Icons.schedule_rounded,
                         const Color(0xFFEF7900),
                         const Color(0xFFFFF1E3),
-                        cardWidth,
                       ),
-                      _buildStatCard(
+                    ),
+
+                    const SizedBox(width: 10),
+
+                    Expanded(
+                      child: _buildStatCard(
                         'Synced',
                         _countStatus(items, 'synced'),
                         Icons.check_rounded,
                         const Color(0xFF00A653),
                         const Color(0xFFE5F8EE),
-                        cardWidth,
                       ),
-                      _buildStatCard(
+                    ),
+
+                    const SizedBox(width: 10),
+
+                    Expanded(
+                      child: _buildStatCard(
                         'Failed',
                         _countStatus(items, 'failed'),
                         Icons.error_rounded,
                         const Color(0xFFE53935),
                         const Color(0xFFFFEAEA),
-                        cardWidth,
                       ),
-                    ];
-
-                    return Row(
-                      children: [
-                        for (int i = 0; i < cards.length; i++) ...[
-                          Expanded(child: cards[i]),
-                          if (i != cards.length - 1)
-                            const SizedBox(width: spacing),
-                        ],
-                      ],
-                    );
-                  },
+                    ),
+                  ],
                 ),
               ),
 
@@ -186,12 +188,6 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
                       label: 'Failed (${_countStatus(items, 'failed')})',
                       value: 'failed',
                     ),
-
-                    AppTopFilterData(
-                      label:
-                          'Needs Review (${_countStatus(items, 'needs_review')})',
-                      value: 'needs_review',
-                    ),
                   ],
 
                   onSelected: (filter) {
@@ -224,7 +220,8 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
               Expanded(
                 child: RefreshIndicator(
                   onRefresh: () async {
-                    await ref.refresh(offlineOrderDraftsProvider.future);
+                    ref.invalidate(offlineOrderDraftsProvider);
+                    await ref.read(offlineOrderDraftsProvider.future);
                   },
                   color: colorScheme.primary,
                   child: filteredItems.isEmpty
@@ -263,12 +260,9 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
                       : ListView.separated(
                           physics: const AlwaysScrollableScrollPhysics(),
                           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-
                           itemCount: filteredItems.length,
-
                           separatorBuilder: (context, index) =>
                               const SizedBox(height: 12),
-
                           itemBuilder: (context, index) {
                             final draft = filteredItems[index];
 
@@ -285,6 +279,108 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
   }
 
   // ==========================================
+  // SYNC ORDERS
+  // ==========================================
+
+  Future<void> _syncOrders() async {
+    if (_isSyncing) return;
+
+    final authInfo = ref.read(authProvider);
+
+    if (authInfo.status != AuthStatus.authenticated ||
+        authInfo.token.isEmpty) {
+      CustomSnackBar.showError(
+        context,
+        'Please sign in before syncing orders.',
+      );
+      return;
+    }
+
+    final initialServer = ref.read(serverProvider);
+
+    if (initialServer.baseUrl.isEmpty) {
+      CustomSnackBar.showError(
+        context,
+        'Configure a server before syncing orders.',
+      );
+      return;
+    }
+
+    setState(() => _isSyncing = true);
+
+    try {
+      await ref.read(serverProvider.notifier).verifyConnection();
+
+      if (!mounted) return;
+
+      final serverInfo = ref.read(serverProvider);
+
+      if (serverInfo.status != ServerStatus.connected) {
+        CustomSnackBar.showError(
+          context,
+          'The server is unavailable. Drafts remain saved locally.',
+        );
+        return;
+      }
+
+      final serverKey = LocalOrderDatabase.scopeFor(
+        serverUrl: serverInfo.baseUrl,
+        login: authInfo.login,
+      );
+
+      final result = await ref
+          .read(offlineOrderSyncRepositoryProvider)
+          .syncPendingOrders(
+            serverKey: serverKey,
+            token: authInfo.token,
+          );
+
+      if (!mounted) return;
+
+      ref.invalidate(offlineOrderDraftsProvider);
+
+      if (result.attempted == 0) {
+        CustomSnackBar.showWarning(
+          context,
+          result.needsReview > 0
+              ? 'No orders were submitted. ${result.needsReview} draft(s) need review.'
+              : 'There are no pending or failed drafts to sync.',
+        );
+        return;
+      }
+
+      final summary = [
+        '${result.synced} synced',
+        if (result.failed > 0) '${result.failed} failed',
+        if (result.needsReview > 0) '${result.needsReview} need review',
+      ].join(', ');
+
+      if (result.failed > 0 || result.needsReview > 0) {
+        CustomSnackBar.showWarning(
+          context,
+          'Sync finished: $summary.',
+        );
+      } else {
+        CustomSnackBar.showSuccess(
+          context,
+          'Sync finished: $summary.',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        CustomSnackBar.showError(
+          context,
+          'Could not sync drafts: $error',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSyncing = false);
+      }
+    }
+  }
+
+  // ==========================================
   // STATISTICS CARD
   // ==========================================
 
@@ -294,52 +390,66 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
     IconData icon,
     Color iconColor,
     Color iconBackground,
-    double width,
   ) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
     return Container(
-      width: width,
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 16),
+      constraints: const BoxConstraints(
+        minHeight: 155,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 5,
+        vertical: 14,
+      ),
       decoration: BoxDecoration(
         color: colorScheme.surface,
         borderRadius: BorderRadius.circular(19),
-        border: Border.all(color: iconColor.withAlpha(30), width: 1),
+        border: Border.all(
+          color: iconColor.withAlpha(30),
+          width: 1,
+        ),
       ),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Container(
-            height: 50,
-            width: 50,
+            height: 44,
+            width: 44,
             decoration: BoxDecoration(
               color: iconBackground,
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: iconColor, size: 26),
+            child: Icon(
+              icon,
+              color: iconColor,
+              size: 23,
+            ),
           ),
+
           const SizedBox(height: 8),
+
           Text(
             '$count',
             style: textTheme.headlineMedium!.copyWith(
               color: colorScheme.primary,
-              fontSize: 30,
+              fontSize: 27,
               fontWeight: FontWeight.w800,
               height: 1.1,
             ),
           ),
+
           const SizedBox(height: 4),
+
           Text(
             label,
-            maxLines: 2,
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
-            style: textTheme.bodyMedium!.copyWith(
+            style: textTheme.bodySmall!.copyWith(
               color: colorScheme.secondaryFixedDim,
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ],
@@ -366,9 +476,9 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
     return InkWell(
       borderRadius: BorderRadius.circular(20),
       onTap: () {
-        Navigator.of(
-          context,
-        ).push(FadeRoute(page: OrderDraftDetails(draft: draft)));
+        Navigator.of(context).push(
+          FadeRoute(page: OrderDraftDetails(draft: draft)),
+        );
       },
       child: Container(
         padding: const EdgeInsets.all(12),
@@ -482,12 +592,10 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
                       horizontal: 9,
                       vertical: 5,
                     ),
-
                     decoration: BoxDecoration(
                       color: statusColor.withAlpha(24),
                       borderRadius: BorderRadius.circular(15),
                     ),
-
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -521,18 +629,20 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
                 minWidth: 36,
                 minHeight: 36,
               ),
+              onPressed: _isSyncing
+                  ? null
+                  : () async {
+                      await ref
+                          .read(offlineOrderRepositoryProvider)
+                          .deleteDraft(draft.id);
+
+                      ref.invalidate(offlineOrderDraftsProvider);
+                    },
               icon: Icon(
                 Icons.delete_outline_rounded,
                 color: colorScheme.error,
                 size: 22,
               ),
-              onPressed: () async {
-                await ref
-                    .read(offlineOrderRepositoryProvider)
-                    .deleteDraft(draft.id);
-
-                ref.invalidate(offlineOrderDraftsProvider);
-              },
             ),
           ],
         ),
@@ -587,9 +697,6 @@ class _SyncCenterState extends ConsumerState<SyncCenter> {
     switch (status) {
       case 'pending_sync':
         return 'Pending Sync';
-
-      case 'needs_review':
-        return 'Needs Review';
 
       case 'synced':
         return 'Synced';
