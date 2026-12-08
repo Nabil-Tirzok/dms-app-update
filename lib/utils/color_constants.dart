@@ -43,4 +43,8 @@ class ColorConstants {
   static final Color lightTertiaryColor = const Color(0xFFEDEFF5);
   static final Color lightOnTertiaryColor = const Color(0xFF53629E);
   static final Color lightOnTertiaryFixedColor = const Color(0xFFC1CaDD);
+
+  // Offline status notice
+  static final Color lightOfflineNoticeBackground = const Color(0xFFF0ECF7);
+  static final Color lightOfflineNoticeForeground = const Color(0xFF473472);
 }

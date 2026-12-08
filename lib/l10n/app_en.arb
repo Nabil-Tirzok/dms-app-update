@@ -385,7 +385,7 @@
   "connectedSuccessfully": "Server connected successfully",
   "checkingConnection": "Verifying server connection...",
   "connectionFailure": "Unable to connect to server. Please check the URL and try again",
-  "offlineDashboardMessage": "Offline: dashboard data is unavailable until you reconnect.",
+  "offlineDashboardMessage": "Offline: No internet connection. You can still place draft orders.",
   "testConnection": "Test Connection",
   "saveAndContinue": "Save & Continue",
   "connectionSecurityMessage": "Only use the server URL provided by your company admin. Unauthorized access is strictly prohibited.",

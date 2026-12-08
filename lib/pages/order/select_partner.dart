@@ -9,11 +9,13 @@ import 'package:dms_app/pages/order/product_catalog.dart';
 import 'package:dms_app/providers/order_cart_provider.dart';
 import 'package:dms_app/providers/paginated_list_notifier.dart';
 import 'package:dms_app/providers/partnerlist_provider.dart';
+import 'package:dms_app/providers/dealer_dashboard_provider.dart';
 import 'package:dms_app/utils/animated_route.dart';
 import 'package:dms_app/widgets/api_loader.dart';
 import 'package:dms_app/widgets/app_text_field.dart';
 import 'package:dms_app/widgets/inifinite_scroll.dart';
 import 'package:dms_app/widgets/paginated_list_state.dart';
+import 'package:dms_app/widgets/offline_dashboard_notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -63,6 +65,8 @@ class _PrimaryOrderPartnerListState
     final colorScheme = themeData.colorScheme;
     final textTheme = themeData.textTheme;
     AppLocalizations appText = AppLocalizations.of(context)!;
+    final dashboardAsync = ref.watch(dealerDashboardProvider);
+    final isOffline = dashboardAsync.value?.isOffline ?? false;
 
     PaginatedListState<PartnerDetailedInfo> distributorState = ref.watch(
       distributorListProvider,
@@ -92,6 +96,7 @@ class _PrimaryOrderPartnerListState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (isOffline) const OfflineDashboardNotice(),
             Text(
               appText.selectPartner,
               style: textTheme.headlineSmall!.copyWith(

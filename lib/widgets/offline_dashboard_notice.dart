@@ -1,4 +1,5 @@
 import 'package:dms_app/l10n/app_localizations.dart';
+import 'package:dms_app/utils/color_constants.dart';
 import 'package:flutter/material.dart';
 
 class OfflineDashboardNotice extends StatelessWidget {
@@ -6,7 +7,6 @@ class OfflineDashboardNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
 
     return Container(
@@ -14,18 +14,25 @@ class OfflineDashboardNotice extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Color.fromARGB(255, 87, 5, 5),
+        color: ColorConstants.lightOfflineNoticeBackground,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
-          Icon(Icons.cloud_off_outlined, color: colorScheme.onErrorContainer),
+          Icon(
+            Icons.cloud_off_outlined,
+            color: ColorConstants.lightOfflineNoticeForeground,
+            size: 40,
+          ),
+
           const SizedBox(width: 8),
+
           Expanded(
             child: Text(
               AppLocalizations.of(context)!.offlineDashboardMessage,
               style: textTheme.bodySmall?.copyWith(
-                color: colorScheme.onErrorContainer,
+                color: ColorConstants.lightOfflineNoticeForeground,
+                fontWeight: FontWeight.w800,
               ),
             ),
           ),

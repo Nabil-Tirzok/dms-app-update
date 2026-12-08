@@ -14,6 +14,8 @@ import 'package:dms_app/widgets/api_loader.dart';
 import 'package:dms_app/widgets/app_text_field.dart';
 import 'package:dms_app/widgets/inifinite_scroll.dart';
 import 'package:dms_app/widgets/paginated_list_state.dart';
+import 'package:dms_app/widgets/offline_dashboard_notice.dart';
+import 'package:dms_app/providers/dealer_dashboard_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
@@ -63,6 +65,8 @@ class _PartnerListState extends ConsumerState<DealerPartnerList> {
     final colorScheme = themeData.colorScheme;
     final textTheme = themeData.textTheme;
     AppLocalizations appText = AppLocalizations.of(context)!;
+    final dashboardAsync = ref.watch(dealerDashboardProvider);
+    final isOffline = dashboardAsync.value?.isOffline ?? false;
 
     final filter = ref.read(distributorFilterProvider);
     if (filter.appRole != UserRole.dealer.value) {
@@ -74,6 +78,7 @@ class _PartnerListState extends ConsumerState<DealerPartnerList> {
         ref.read(distributorListProvider.notifier).reset();
       });
     }
+
 
     PaginatedListState<PartnerDetailedInfo> distributorState = ref.watch(
       distributorListProvider,
@@ -109,6 +114,7 @@ class _PartnerListState extends ConsumerState<DealerPartnerList> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (isOffline) const OfflineDashboardNotice(),
               Text(
                 appText.selectDealer,
                 style: textTheme.headlineSmall!.copyWith(

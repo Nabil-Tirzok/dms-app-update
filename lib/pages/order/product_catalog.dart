@@ -14,6 +14,7 @@ import 'package:dms_app/widgets/plus_minus_stepper.dart';
 import 'package:dms_app/widgets/reload.dart';
 import 'package:dms_app/widgets/rounded_cached_image.dart';
 import 'package:dms_app/widgets/top_menu_tabs.dart';
+import 'package:dms_app/widgets/offline_dashboard_notice.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -202,21 +203,7 @@ class _ProductCatalogState extends ConsumerState<ProductCatalog> {
               ),
 
               if (serverInfo.status != ServerStatus.connected)
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.only(top: 8),
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: colorScheme.errorContainer,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    'Offline: showing saved products. Prices and stock may be outdated.',
-                    style: textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onErrorContainer,
-                    ),
-                  ),
-                ),
+                const OfflineDashboardNotice(),
 
               ref
                   .watch(catalogsProvider)

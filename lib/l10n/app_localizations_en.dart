@@ -1164,7 +1164,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get connectionFailure => 'Unable to connect to server. Please check the URL and try again';
 
   @override
-  String get offlineDashboardMessage => 'Offline: dashboard data is unavailable until you reconnect.';
+  String get offlineDashboardMessage => 'Offline: No internet connection. You can still place draft orders.';
 
   @override
   String get testConnection => 'Test Connection';
