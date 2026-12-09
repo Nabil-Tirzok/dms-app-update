@@ -1,0 +1,1747 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dms_app/models/partner.dart';
+import 'package:dms_app/models/visit_info.dart';
+import 'package:dms_app/pages/vistiplan/in_visit.dart';
+import 'package:dms_app/providers/auth_provider.dart';
+import 'package:dms_app/providers/server_notifier.dart';
+import 'package:dms_app/providers/visit_provider.dart';
+import 'package:dms_app/services/location_service.dart';
+import 'package:dms_app/utils/animated_route.dart';
+import 'package:dms_app/utils/phone_dialer_opener.dart';
+import 'package:dms_app/utils/string_utils.dart';
+import 'package:dms_app/widgets/app_snackbar.dart';
+import 'package:dms_app/widgets/google_map_utils.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:geocoding/geocoding.dart' as native_geocoding;
+import 'package:geolocator/geolocator.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as google_maps;
+import 'package:intl/intl.dart';
+import 'package:latlong2/latlong.dart' as geo;
+
+final approvedNearbyVisitsProvider =
+    FutureProvider.autoDispose<List<Visit>>((ref) async {
+  final auth = ref.watch(authProvider);
+  final repo = ref.read(visitRepositoryProvider);
+
+  final response = await repo.fetchVisitList(
+    token: auth.token,
+    visitDate: DateTime.now(),
+    status: VisitStatus.approved.value,
+    limit: 100,
+  );
+
+  return response.items
+      .where(
+        (visit) =>
+            visit.status == VisitStatus.approved &&
+            visit.visitTargetType == VisitTargetType.partner &&
+            visit.partnerInfo != null,
+      )
+      .toList();
+});
+
+class NearbyStoresPage extends ConsumerStatefulWidget {
+  const NearbyStoresPage({super.key});
+
+  @override
+  ConsumerState<NearbyStoresPage> createState() =>
+      _NearbyStoresPageState();
+}
+
+class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
+  final TextEditingController _searchController = TextEditingController();
+  final LocationService _locationService = LocationService();
+
+  Position? _position;
+  String? _locationName;
+  DateTime? _locationUpdatedAt;
+
+  bool _isRefreshingLocation = true;
+  bool _showFilters = true;
+  bool _showMap = false;
+
+  String _searchQuery = '';
+  String _storeFilter = 'All';
+  String _territory = 'All';
+  String _area = 'All';
+  String _route = 'All';
+  String _zone = 'All';
+  String _sortOrder = 'Nearest First';
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshLocation(showMessage: false);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshLocation({bool showMessage = true}) async {
+    if (mounted) {
+      setState(() => _isRefreshingLocation = true);
+    }
+
+    final position = await _locationService.getCurrentPosition(
+      autoOpenSettings: false,
+    );
+
+    String? locationName;
+
+    if (position != null) {
+      try {
+        final placemarks =
+            await native_geocoding.placemarkFromCoordinates(
+          position.latitude,
+          position.longitude,
+        );
+
+        if (placemarks.isNotEmpty) {
+          final placemark = placemarks.first;
+
+          final parts = [
+            placemark.subLocality,
+            placemark.locality,
+            placemark.administrativeArea,
+          ]
+              .whereType<String>()
+              .where((part) => part.isNotEmpty)
+              .toSet();
+
+          if (parts.isNotEmpty) {
+            locationName = parts.join(', ');
+          }
+        }
+      } catch (error) {
+        debugPrint(
+          'Nearby stores reverse geocoding failed: $error',
+        );
+      }
+
+      locationName ??=
+          '${position.latitude.toStringAsFixed(4)}, '
+          '${position.longitude.toStringAsFixed(4)}';
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      _position = position;
+      _locationName = locationName;
+      _locationUpdatedAt =
+          position == null ? null : DateTime.now();
+      _isRefreshingLocation = false;
+    });
+
+    if (showMessage && position == null) {
+      CustomSnackBar.showWarning(
+        context,
+        'Unable to get your location. Check GPS and location permission.',
+      );
+    }
+  }
+
+  Future<void> _refreshAll() async {
+    ref.invalidate(approvedNearbyVisitsProvider);
+    await _refreshLocation();
+  }
+
+  double? _distanceKm(PartnerDetailedInfo partner) {
+    if (_position == null ||
+        partner.latitude == null ||
+        partner.longitude == null) {
+      return null;
+    }
+
+    return const geo.Distance().as(
+      geo.LengthUnit.Kilometer,
+      geo.LatLng(
+        _position!.latitude,
+        _position!.longitude,
+      ),
+      geo.LatLng(
+        partner.latitude!,
+        partner.longitude!,
+      ),
+    );
+  }
+
+  List<PartnerDetailedInfo> _filteredStores(
+    List<PartnerDetailedInfo> stores,
+    List<Visit> visits,
+  ) {
+    final query = _searchQuery.trim().toLowerCase();
+
+    final filtered = stores.where((store) {
+      final matchesQuery = query.isEmpty ||
+          [
+            store.shopName,
+            store.name,
+            store.address,
+            store.mobile,
+            store.id?.toString(),
+          ].whereType<String>().any(
+                (value) => value.toLowerCase().contains(query),
+              );
+
+      final matchesTerritory =
+          _territory == 'All' ||
+              store.districtName == _territory;
+
+      final matchesArea =
+          _area == 'All' ||
+              store.postcodeDisplay == _area;
+
+      final matchesRoute =
+          _route == 'All' ||
+              store.postcodeDisplay == _route;
+
+      final matchesZone =
+          _zone == 'All' ||
+              store.districtName == _zone;
+
+      final matchesStoreFilter = switch (_storeFilter) {
+        'Nearby (<1 km)' =>
+          (_distanceKm(store) ?? double.infinity) < 1,
+        _ => true,
+      };
+
+      return matchesQuery &&
+          matchesTerritory &&
+          matchesArea &&
+          matchesRoute &&
+          matchesZone &&
+          matchesStoreFilter;
+    }).toList();
+
+    switch (_sortOrder) {
+      case 'A–Z':
+        filtered.sort(
+          (a, b) => (a.shopName ?? a.name ?? '').compareTo(
+            b.shopName ?? b.name ?? '',
+          ),
+        );
+        break;
+
+      case 'Farthest First':
+        filtered.sort((a, b) {
+          final distanceA = _distanceKm(a);
+          final distanceB = _distanceKm(b);
+
+          if (distanceA == null) {
+            return distanceB == null ? 0 : 1;
+          }
+
+          if (distanceB == null) return -1;
+
+          return distanceB.compareTo(distanceA);
+        });
+        break;
+
+      default:
+        filtered.sort(
+          (a, b) => (_distanceKm(a) ?? double.infinity).compareTo(
+            _distanceKm(b) ?? double.infinity,
+          ),
+        );
+    }
+
+    return filtered;
+  }
+
+  List<String> _optionsFor(
+    List<PartnerDetailedInfo> stores,
+    String Function(PartnerDetailedInfo) valueOf,
+  ) {
+    final values = stores
+        .map(valueOf)
+        .where((value) => value.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+
+    return ['All', ...values];
+  }
+
+  List<PartnerDetailedInfo> _storesFromApprovedVisits(
+    List<Visit> visits,
+  ) {
+    final stores = <PartnerDetailedInfo>[];
+    final addedPartnerIds = <int>{};
+
+    for (final visit in visits) {
+      final partner = visit.partnerInfo;
+      final partnerId = partner?.partnerId;
+
+      if (partner == null ||
+          partnerId == null ||
+          !addedPartnerIds.add(partnerId)) {
+        continue;
+      }
+
+      stores.add(
+        PartnerDetailedInfo(
+          id: partnerId,
+          name: partner.partnerName,
+          shopName: partner.partnerShopName,
+          address: partner.partnerShopAddress,
+          mobile: partner.partnerPhone,
+          depotType: partner.partnerType,
+          postcodeDisplay: visit.postcodeName,
+          districtName: visit.districtName,
+          latitude: partner.partnerLat,
+          longitude: partner.partnerLong,
+          imageUrl: partner.image,
+        ),
+      );
+    }
+
+    return stores;
+  }
+
+  Visit? _visitFor(
+    List<Visit> visits,
+    PartnerDetailedInfo partner,
+  ) {
+    for (final visit in visits) {
+      if (visit.visitTargetType == VisitTargetType.partner &&
+          visit.partnerInfo?.partnerId == partner.id) {
+        return visit;
+      }
+    }
+
+    return null;
+  }
+
+  Future<void> _startVisit(Visit? visit) async {
+    if (visit?.status == VisitStatus.started) {
+      await Navigator.of(context).push(
+        ScaleRoute(page: InVisit(visit: visit!)),
+      );
+      return;
+    }
+
+    if (visit?.status != VisitStatus.approved ||
+        visit?.id == null) {
+      CustomSnackBar.showWarning(
+        context,
+        'There is no approved visit plan for this store today.',
+      );
+      return;
+    }
+
+    final result = await ref
+        .read(visitRepositoryProvider)
+        .startVisit(
+          visit!.id!,
+          ref.read(authProvider).token,
+        );
+
+    if (!mounted) return;
+
+    if (result.isSuccess) {
+      CustomSnackBar.showSuccess(
+        context,
+        'Visit started.',
+      );
+
+      ref.invalidate(approvedNearbyVisitsProvider);
+    } else {
+      CustomSnackBar.showError(
+        context,
+        result.errorMessage ?? 'Unable to start this visit.',
+      );
+    }
+  }
+
+  void _showStoreDetails(
+    PartnerDetailedInfo store,
+    Visit? visit,
+  ) {
+    final theme = Theme.of(context);
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      backgroundColor: theme.colorScheme.surface,
+      builder: (context) {
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(
+                20,
+                4,
+                20,
+                24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    store.shopName ?? store.name ?? 'Retailer',
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      color: theme.colorScheme.onSecondaryContainer,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _detailLine(
+                    'Retailer ID',
+                    store.id?.toString() ?? '—',
+                  ),
+                  _detailLine(
+                    'Address',
+                    store.address ?? 'Address not available',
+                  ),
+                  _detailLine(
+                    'Phone',
+                    store.mobile ?? 'Not available',
+                  ),
+                  _detailLine(
+                    'Territory',
+                    store.districtName ?? '—',
+                  ),
+                  _detailLine(
+                    'Route',
+                    store.postcodeDisplay ?? '—',
+                  ),
+                  _detailLine(
+                    'Visit status',
+                    visit?.statusDisplay ?? 'Approved',
+                  ),
+                  _detailLine(
+                    'Visit date',
+                    visit?.visitDate ?? '—',
+                  ),
+                  _detailLine(
+                    'Expected time',
+                    visit?.expectedTime == null
+                        ? '—'
+                        : doubleToAmPm(visit!.expectedTime!),
+                  ),
+                  _detailLine(
+                    'Purpose',
+                    visit?.visitPurposeDisplay ?? '—',
+                  ),
+                  _detailLine(
+                    'Priority',
+                    visit?.priority ?? '—',
+                  ),
+                  _detailLine(
+                    'Notes',
+                    visit?.notes ?? 'No notes',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _detailLine(String label, String value) {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 105,
+            child: Text(
+              label,
+              style: themeData.textTheme.bodyMedium?.copyWith(
+                color: colorScheme.tertiaryFixed,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: themeData.textTheme.bodyMedium?.copyWith(
+                color: colorScheme.onSecondaryContainer,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+    final textTheme = themeData.textTheme;
+
+    final visitsAsync = ref.watch(approvedNearbyVisitsProvider);
+
+    return Scaffold(
+      backgroundColor: themeData.scaffoldBackgroundColor,
+      appBar: AppBar(
+        title: Text(
+          'Nearby Stores',
+          style: textTheme.headlineMedium!.copyWith(
+            color: colorScheme.primary,
+            fontSize: 18,
+          ),
+        ),
+        backgroundColor: themeData.scaffoldBackgroundColor,
+        leadingWidth: 56,
+        leading: IconButton(
+          tooltip: 'Back',
+          icon: Icon(
+            Icons.arrow_back,
+            color: colorScheme.primary,
+          ),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        actions: [
+          _viewToggle(),
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: _refreshAll,
+            icon: Icon(
+              Icons.refresh,
+              color: colorScheme.primary,
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: visitsAsync.when(
+          loading: () => Center(
+            child: CircularProgressIndicator(
+              color: colorScheme.primary,
+            ),
+          ),
+          error: (error, stackTrace) => _loadError(),
+          data: (approvedVisits) {
+            final stores =
+                _storesFromApprovedVisits(approvedVisits);
+
+            final filteredStores = _filteredStores(
+              stores,
+              approvedVisits,
+            );
+
+            return Column(
+              children: [
+                _locationCard(),
+                _searchBar(),
+                if (_showFilters) _filterRow(stores),
+                _summaryRow(
+                  assigned: approvedVisits.length,
+                  nearby: stores.where((store) {
+                    final distance = _distanceKm(store);
+                    return distance != null && distance < 1;
+                  }).length,
+                  visited: approvedVisits.length,
+                ),
+                Expanded(
+                  child: _showMap
+                      ? _mapView(filteredStores)
+                      : _storesList(
+                          filteredStores,
+                          approvedVisits,
+                        ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _viewToggle() {
+    final themeData = Theme.of(context);
+    final colors = themeData.colorScheme;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: colors.outlineVariant,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _toggleItem('List', !_showMap),
+          _toggleItem('Map', _showMap),
+        ],
+      ),
+    );
+  }
+
+  Widget _toggleItem(String label, bool selected) {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(9),
+      onTap: () {
+        setState(() => _showMap = label == 'Map');
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 10,
+          vertical: 8,
+        ),
+        decoration: BoxDecoration(
+          color: selected
+              ? colorScheme.primary
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: selected
+                ? colorScheme.surface
+                : colorScheme.tertiaryFixed,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _locationCard() {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: 11,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: colorScheme.outlineVariant,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withAlpha(15),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.location_on,
+            color: colorScheme.tertiaryFixed,
+            size: 28,
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _position == null
+                      ? 'Current location unavailable'
+                      : _locationName ?? 'Your current location',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: themeData.textTheme.bodyMedium?.copyWith(
+                    color: colorScheme.onSecondaryContainer,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _position == null
+                      ? 'GPS not connected'
+                      : 'GPS active · ±${_position!.accuracy.round()} m accuracy',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: themeData.textTheme.bodySmall?.copyWith(
+                    color: colorScheme.tertiaryFixed,
+                  ),
+                ),
+                if (_locationUpdatedAt != null)
+                  Text(
+                    'Updated ${DateFormat('h:mm a').format(_locationUpdatedAt!)}',
+                    style: themeData.textTheme.labelSmall?.copyWith(
+                      color: colorScheme.tertiaryFixed,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: colorScheme.primary,
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+            ),
+            onPressed:
+                _isRefreshingLocation ? null : _refreshLocation,
+            child: _isRefreshingLocation
+                ? SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colorScheme.primary,
+                    ),
+                  )
+                : const Text(
+                    'Refresh\nLocation',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchBar() {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _searchController,
+              onChanged: (value) {
+                setState(() => _searchQuery = value);
+              },
+              cursorColor: colorScheme.primary,
+              style: TextStyle(
+                color: colorScheme.onSecondaryContainer,
+              ),
+              decoration: InputDecoration(
+                hintText: 'Search stores...',
+                hintStyle: TextStyle(
+                  color: colorScheme.tertiaryFixed,
+                ),
+                prefixIcon: Icon(
+                  Icons.search,
+                  color: colorScheme.tertiaryFixed,
+                ),
+                suffixIcon: _searchQuery.isEmpty
+                    ? null
+                    : IconButton(
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _searchQuery = '');
+                        },
+                        icon: Icon(
+                          Icons.close,
+                          color: colorScheme.tertiaryFixed,
+                        ),
+                      ),
+                isDense: true,
+                filled: true,
+                fillColor: colorScheme.surface,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(
+                    color: colorScheme.outlineVariant,
+                  ),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(
+                    color: colorScheme.outlineVariant,
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(
+                    color: colorScheme.primary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed: () {
+              setState(() => _showFilters = !_showFilters);
+            },
+            icon: const Icon(Icons.tune, size: 18),
+            label: const Text('Filter'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: colorScheme.primary,
+              side: BorderSide(color: colorScheme.outline),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 14,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+    Widget _filterRow(List<PartnerDetailedInfo> stores) {
+    final territories = _optionsFor(
+      stores,
+      (store) => store.districtName ?? '',
+    );
+
+    final areas = _optionsFor(
+      stores,
+      (store) => store.postcodeDisplay ?? '',
+    );
+
+    return SizedBox(
+      height: 44,
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.only(left: 12),
+              child: Row(
+                children: [
+                  _allFilterButton(),
+
+                  _filterDropdown(
+                    'Territory',
+                    territories,
+                    _territory,
+                    (value) {
+                      setState(() => _territory = value);
+                    },
+                  ),
+
+                  _filterDropdown(
+                    'Area',
+                    areas,
+                    _area,
+                    (value) {
+                      setState(() => _area = value);
+                    },
+                  ),
+
+                  _filterDropdown(
+                    'Route',
+                    areas,
+                    _route,
+                    (value) {
+                      setState(() => _route = value);
+                    },
+                  ),
+
+                  _filterDropdown(
+                    'Zone',
+                    territories,
+                    _zone,
+                    (value) {
+                      setState(() => _zone = value);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: DropdownButton<String>(
+              value: _sortOrder,
+              underline: const SizedBox.shrink(),
+              dropdownColor: Theme.of(context).colorScheme.surface,
+              icon: Icon(
+                Icons.swap_vert,
+                size: 18,
+                color: Theme.of(context).colorScheme.primary,
+              ),
+              style: TextStyle(
+                color: Theme.of(context)
+                    .colorScheme
+                    .onSecondaryContainer,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: 'Nearest First',
+                  child: Text('Nearest First'),
+                ),
+                DropdownMenuItem(
+                  value: 'Farthest First',
+                  child: Text('Farthest'),
+                ),
+                DropdownMenuItem(
+                  value: 'A–Z',
+                  child: Text('A–Z'),
+                ),
+              ],
+              onChanged: (value) {
+                if (value != null) {
+                  setState(() => _sortOrder = value);
+                }
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _allFilterButton() {
+  final themeData = Theme.of(context);
+  final colorScheme = themeData.colorScheme;
+
+  final isSelected = _storeFilter == 'All' &&
+      _territory == 'All' &&
+      _area == 'All' &&
+      _route == 'All' &&
+      _zone == 'All';
+
+  return InkWell(
+    borderRadius: BorderRadius.circular(9),
+    onTap: () {
+      setState(() {
+        _storeFilter = 'All';
+        _territory = 'All';
+        _area = 'All';
+        _route = 'All';
+        _zone = 'All';
+      });
+    },
+    child: Container(
+      margin: const EdgeInsets.only(right: 6),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: 7,
+      ),
+      decoration: BoxDecoration(
+        color: isSelected
+            ? colorScheme.primary
+            : colorScheme.surface,
+        border: Border.all(
+          color: isSelected
+              ? colorScheme.primary
+              : colorScheme.outlineVariant,
+        ),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Text(
+        'All',
+        style: themeData.textTheme.bodySmall?.copyWith(
+          color: isSelected
+              ? colorScheme.onPrimary
+              : colorScheme.onSecondaryContainer,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    ),
+  );
+}
+
+Widget _filterDropdown(
+  String label,
+  List<String> options,
+  String selected,
+  ValueChanged<String> onChanged,
+) {
+  final themeData = Theme.of(context);
+  final colorScheme = themeData.colorScheme;
+
+  final value = options.contains(selected) ? selected : 'All';
+
+  String displayLabel(String option) {
+    if (option == 'All') {
+      return label == 'All' ? 'All' : ' $label';
+    }
+
+    return option;
+  }
+
+  return PopupMenuButton<String>(
+    tooltip: label,
+    position: PopupMenuPosition.under,
+    offset: const Offset(0, 4),
+    color: colorScheme.surface,
+    onSelected: onChanged,
+    itemBuilder: (context) {
+      return options.map((option) {
+        return PopupMenuItem<String>(
+          value: option,
+          child: Text(
+            displayLabel(option),
+            style: themeData.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSecondaryContainer,
+            ),
+          ),
+        );
+      }).toList();
+    },
+    child: Container(
+      margin: const EdgeInsets.only(right: 6),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 8,
+        vertical: 7,
+      ),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        border: Border.all(
+          color: colorScheme.outlineVariant,
+        ),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            displayLabel(value),
+            style: themeData.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSecondaryContainer,
+            ),
+          ),
+          const SizedBox(width: 4),
+          Icon(
+            Icons.keyboard_arrow_down,
+            size: 17,
+            color: colorScheme.tertiaryFixed,
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+  Widget _summaryRow({
+    required int assigned,
+    required int nearby,
+    required int visited,
+  }) {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    final items = [
+      (Icons.storefront_outlined, 'Assigned Visits', assigned),
+      (Icons.near_me_outlined, 'Nearby (<1 km)', nearby),
+      (Icons.task_alt, 'Approved Visits', visited),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 5, 16, 8),
+      child: Row(
+        children: items.map((item) {
+          return Expanded(
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 3),
+              padding: const EdgeInsets.symmetric(
+                vertical: 8,
+                horizontal: 5,
+              ),
+              decoration: BoxDecoration(
+                color: colorScheme.surface,
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(
+                  color: colorScheme.outlineVariant,
+                ),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        item.$1,
+                        size: 16,
+                        color: colorScheme.primary,
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          '${item.$3}',
+                          overflow: TextOverflow.ellipsis,
+                          style: themeData.textTheme.bodyMedium?.copyWith(
+                            color: colorScheme.onSecondaryContainer,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    item.$2,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: themeData.textTheme.labelSmall?.copyWith(
+                      color: colorScheme.tertiaryFixed,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  Widget _storesList(
+    List<PartnerDetailedInfo> stores,
+    List<Visit> visits,
+  ) {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    if (stores.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'No approved visits match your filters.',
+            textAlign: TextAlign.center,
+            style: themeData.textTheme.bodyMedium?.copyWith(
+              color: colorScheme.tertiaryFixed,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
+      itemCount: stores.length,
+      separatorBuilder: (context, index) =>
+          const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        final store = stores[index];
+
+        return _storeCard(
+          index + 1,
+          store,
+          _visitFor(visits, store),
+        );
+      },
+    );
+  }
+
+  Widget _storeCard(
+    int index,
+    PartnerDetailedInfo store,
+    Visit? visit,
+  ) {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    final distanceKm = _distanceKm(store);
+    final status = visit?.statusDisplay ?? 'No visit today';
+
+    final statusColor = visit?.status?.color ??
+        (visit?.status == VisitStatus.done
+            ? const Color(0xFF21865B)
+            : visit?.status == VisitStatus.missed
+                ? colorScheme.error
+                : colorScheme.tertiaryFixed);
+
+    final imageUrl = _imageUrl(store.imageUrl);
+
+    return Container(
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(
+          color: colorScheme.outlineVariant,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withAlpha(15),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final compact = constraints.maxWidth < 350;
+
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    radius: 13,
+                    backgroundColor: colorScheme.primary,
+                    child: Text(
+                      '$index',
+                      style: TextStyle(
+                        color: colorScheme.surface,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: imageUrl == null
+                          ? _imagePlaceholder(store, colorScheme)
+                          : CachedNetworkImage(
+                              imageUrl: imageUrl,
+                              fit: BoxFit.cover,
+                              placeholder: (context, url) =>
+                                  _imagePlaceholder(
+                                store,
+                                colorScheme,
+                              ),
+                              errorWidget: (context, url, error) =>
+                                  _imagePlaceholder(
+                                store,
+                                colorScheme,
+                              ),
+                            ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment:
+                          CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          store.shopName ??
+                              store.name ??
+                              'Retailer',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: themeData.textTheme.bodyMedium
+                              ?.copyWith(
+                            color: colorScheme.onSecondaryContainer,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          'ID: ${store.id ?? '—'}',
+                          style: themeData.textTheme.labelSmall
+                              ?.copyWith(
+                            color: colorScheme.tertiaryFixed,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!compact) ...[
+                    const SizedBox(width: 6),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _statusBadge(status, statusColor),
+                        const SizedBox(height: 5),
+                        _distanceBox(distanceKm, colorScheme),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+
+              if (compact) ...[
+                const SizedBox(height: 8),
+                Row(
+                  mainAxisAlignment:
+                      MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: _statusBadge(status, statusColor),
+                    ),
+                    const SizedBox(width: 8),
+                    _distanceBox(distanceKm, colorScheme),
+                  ],
+                ),
+              ],
+
+              const SizedBox(height: 8),
+
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.location_on_outlined,
+                    size: 15,
+                    color: colorScheme.tertiaryFixed,
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      store.address?.isNotEmpty == true
+                          ? store.address!
+                          : 'Address not available',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: themeData.textTheme.bodySmall?.copyWith(
+                        color: colorScheme.onSecondaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 5),
+
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Territory: ${store.districtName ?? '—'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: themeData.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.tertiaryFixed,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Route: ${store.postcodeDisplay ?? '—'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: themeData.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.tertiaryFixed,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 4),
+
+              Text(
+                'Visit date: ${visit?.visitDate ?? 'Today'}',
+                style: themeData.textTheme.labelSmall?.copyWith(
+                  color: colorScheme.tertiaryFixed,
+                ),
+              ),
+
+              const SizedBox(height: 3),
+
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Purpose: ${visit?.visitPurposeDisplay ?? '—'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: themeData.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.tertiaryFixed,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Priority: ${visit?.priority ?? '—'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: themeData.textTheme.labelSmall?.copyWith(
+                        color: colorScheme.tertiaryFixed,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+
+              if (visit?.expectedTime != null) ...[
+                const SizedBox(height: 3),
+                Text(
+                  'Expected: ${doubleToAmPm(visit!.expectedTime!)}',
+                  style: themeData.textTheme.labelSmall?.copyWith(
+                    color: colorScheme.tertiaryFixed,
+                  ),
+                ),
+              ],
+
+              const SizedBox(height: 8),
+
+              _storeActions(store, visit),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _statusBadge(String status, Color statusColor) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 110),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 7,
+        vertical: 4,
+      ),
+      decoration: BoxDecoration(
+        color: statusColor.withAlpha(25),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        status,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: statusColor,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+
+  Widget _storeActions(
+    PartnerDetailedInfo store,
+    Visit? visit,
+  ) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final narrow = constraints.maxWidth < 330;
+
+        final actions = [
+          _storeAction(
+            icon: Icons.near_me_outlined,
+            label: 'Navigate',
+            onTap: () => _navigateTo(store),
+          ),
+          _storeAction(
+            icon: Icons.call_outlined,
+            label: 'Call',
+            onTap: () {
+              if (store.mobile?.isNotEmpty == true) {
+                openDialer(store.mobile!);
+              } else {
+                CustomSnackBar.showWarning(
+                  context,
+                  'No phone number is available for this store.',
+                );
+              }
+            },
+          ),
+          _storeAction(
+            icon: Icons.visibility_outlined,
+            label: 'View Details',
+            onTap: () => _showStoreDetails(store, visit),
+          ),
+          _storeAction(
+            icon: Icons.play_arrow_rounded,
+            label: 'Start Visit',
+            emphasized: true,
+            onTap: () => _startVisit(visit),
+          ),
+        ];
+
+        if (!narrow) {
+          return Row(children: actions);
+        }
+
+        return Wrap(
+          spacing: 4,
+          runSpacing: 6,
+          children: [
+            for (int i = 0; i < actions.length; i++)
+              SizedBox(
+                width: (constraints.maxWidth - 4) / 2,
+                child: actions[i],
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  String? _imageUrl(String? path) {
+    if (path == null || path.isEmpty) return null;
+
+    final uri = Uri.tryParse(path);
+
+    if (uri?.hasScheme == true) return path;
+
+    final baseUrl = ref.read(serverProvider).baseUrl;
+
+    if (baseUrl.isEmpty) return null;
+
+    return Uri.parse(baseUrl).resolve(path).toString();
+  }
+
+  Widget _imagePlaceholder(
+    PartnerDetailedInfo store,
+    ColorScheme colors,
+  ) {
+    final name = store.shopName ?? store.name ?? '';
+
+    return Container(
+      color: colors.primary,
+      alignment: Alignment.center,
+      child: Text(
+        name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+        style: TextStyle(
+          color: colors.surface,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+
+  Widget _distanceBox(
+    double? distanceKm,
+    ColorScheme colors,
+  ) {
+    final distance = distanceKm == null
+        ? '—'
+        : '${distanceKm.toStringAsFixed(distanceKm < 10 ? 1 : 0)} km';
+
+    final eta = distanceKm == null
+        ? 'ETA —'
+        : '≈${(distanceKm * 2).ceil()} min';
+
+    return Container(
+      width: 72,
+      padding: const EdgeInsets.symmetric(
+        horizontal: 5,
+        vertical: 7,
+      ),
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Icon(
+            Icons.near_me,
+            size: 15,
+            color: colors.onSecondaryContainer,
+          ),
+          const SizedBox(height: 2),
+          Text(
+            distance,
+            style: TextStyle(
+              color: colors.onSecondaryContainer,
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          Text(
+            eta,
+            style: TextStyle(
+              color: colors.onSecondaryContainer,
+              fontSize: 9,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _storeAction({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool emphasized = false,
+  }) {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    final actionColor = emphasized
+        ? colorScheme.primary
+        : colorScheme.tertiaryFixed;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          vertical: 6,
+          horizontal: 2,
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 17,
+              color: actionColor,
+            ),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: emphasized
+                      ? FontWeight.w800
+                      : FontWeight.w600,
+                  color: actionColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _navigateTo(
+    PartnerDetailedInfo store,
+  ) async {
+    if (store.latitude == null || store.longitude == null) {
+      CustomSnackBar.showWarning(
+        context,
+        'This store does not have a map location.',
+      );
+      return;
+    }
+
+    await MapLauncher.openMap(
+      geo.LatLng(
+        store.latitude!,
+        store.longitude!,
+      ),
+    );
+  }
+
+  Widget _mapView(List<PartnerDetailedInfo> stores) {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    final mapStores = stores
+        .where(
+          (store) =>
+              store.latitude != null &&
+              store.longitude != null,
+        )
+        .toList();
+
+    final center = _position != null
+        ? google_maps.LatLng(
+            _position!.latitude,
+            _position!.longitude,
+          )
+        : mapStores.isNotEmpty
+            ? google_maps.LatLng(
+                mapStores.first.latitude!,
+                mapStores.first.longitude!,
+              )
+            : null;
+
+    if (center == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'No map locations are available.',
+            textAlign: TextAlign.center,
+            style: themeData.textTheme.bodyMedium?.copyWith(
+              color: colorScheme.tertiaryFixed,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: google_maps.GoogleMap(
+          initialCameraPosition: google_maps.CameraPosition(
+            target: center,
+            zoom: 13,
+          ),
+          myLocationEnabled: _position != null,
+          myLocationButtonEnabled: _position != null,
+          markers: {
+            for (final store in mapStores)
+              google_maps.Marker(
+                markerId: google_maps.MarkerId(
+                  'store-${store.id}',
+                ),
+                position: google_maps.LatLng(
+                  store.latitude!,
+                  store.longitude!,
+                ),
+                infoWindow: google_maps.InfoWindow(
+                  title: store.shopName ??
+                      store.name ??
+                      'Retailer',
+                  snippet: store.address,
+                ),
+              ),
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _loadError() {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.store_mall_directory_outlined,
+              size: 42,
+              color: colors.error,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Unable to load approved visits.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSecondaryContainer,
+              ),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: () {
+                ref.invalidate(approvedNearbyVisitsProvider);
+              },
+              icon: const Icon(Icons.refresh),
+              label: const Text('Try again'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

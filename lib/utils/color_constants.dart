@@ -47,4 +47,8 @@ class ColorConstants {
   // Offline status notice
   static final Color lightOfflineNoticeBackground = const Color(0xFFF0ECF7);
   static final Color lightOfflineNoticeForeground = const Color(0xFF473472);
+
+  static const Color lightOnSurfaceVariantColor = Color(0xFF686473);
+  static const Color lightOutlineVariantColor = Color(0xFFE2E8F0);
+
 }

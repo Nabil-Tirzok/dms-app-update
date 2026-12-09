@@ -7,6 +7,7 @@ import 'package:dms_app/pages/collection/collection_list.dart';
 import 'package:dms_app/pages/damage/return_home.dart';
 import 'package:dms_app/pages/dashboard/summary_widget.dart';
 import 'package:dms_app/pages/dashboard/visit_plan.dart';
+import 'package:dms_app/pages/vistiplan/nearby_stores.dart';
 import 'package:dms_app/pages/delivery/delivery_list.dart';
 import 'package:dms_app/pages/expense/expense_home.dart';
 import 'package:dms_app/pages/leave/leave_home.dart';
@@ -113,6 +114,18 @@ class _SrDashboardState extends ConsumerState<SrDashboard> {
         "iconBg": Color(0xFFDBDBDB).withAlpha((.2 * 255).round()),
         "onTap": () =>
             Navigator.of(context).push(ScaleRoute(page: VisitHome())),
+      },
+      {
+        "label": "Nearby Shops",
+        "icon": Icon(
+          Icons.store_mall_directory_outlined,
+          color: colorScheme.primary,
+          size: 30,
+        ),
+        "iconBg": Color(0xFFE6F2EA),
+        "onTap": () => Navigator.of(
+          context,
+        ).push(ScaleRoute(page: const NearbyStoresPage())),
       },
       {
         "label": appText.srDashboardOrder,
