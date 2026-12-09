@@ -54,50 +54,60 @@ class LocationService {
     );
   }
 
-  Future<Position?> getCurrentPosition({bool autoOpenSettings = true}) async {
+  Future<Position?> getCurrentPosition({
+    bool autoOpenSettings = true,
+    bool forceLocationManager = false,
+  }) async {
     try {
-      LocationPermissionResult permissionResult =
-          await requestLocationPermission();
+      final permissionResult = await requestLocationPermission();
 
       if (!permissionResult.hasPermission) {
         if (autoOpenSettings && permissionResult.shouldOpenSettings) {
           if (permissionResult.isServiceDisabled) {
-            debugPrint('📍 Opening location settings to enable GPS');
             await openLocationSettings();
           } else if (permissionResult.isDeniedForever) {
-            debugPrint('📍 Opening app settings to enable location permission');
             await openAppSettings();
           }
         }
         return null;
       }
 
-      Position position = await Geolocator.getCurrentPosition(
+      final position = await Geolocator.getCurrentPosition(
         locationSettings: AndroidSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 15),
-          forceLocationManager: false,
+          accuracy: LocationAccuracy.best,
+          timeLimit: const Duration(seconds: 30),
+          forceLocationManager: forceLocationManager,
         ),
       );
 
-      debugPrint(
-        '📍 Location acquired: ${position.latitude}, ${position.longitude}',
-      );
+      debugPrint('📍 Location service enabled: ''${await Geolocator.isLocationServiceEnabled()}');
+
+      debugPrint('📍 Permission: ${await Geolocator.checkPermission()}');
+
+      debugPrint('📍 Requesting current position...');
+
+      final age = DateTime.now().difference(position.timestamp);
+
+      debugPrint('📍 Latitude: ${position.latitude}');
+      debugPrint('📍 Longitude: ${position.longitude}');
+      debugPrint('📍 Location timestamp: ${position.timestamp}');
+      debugPrint('📍 Location age: ${age.inSeconds} seconds');
+
+      if (age > const Duration(seconds: 15)) {
+        debugPrint('⚠️ Android returned a potentially stale location');
+      }
+
       return position;
     } on TimeoutException catch (e) {
       debugPrint('📍 Location timeout: $e');
       return null;
     } on LocationServiceDisabledException catch (e) {
       debugPrint('📍 Location service disabled: $e');
-      if (autoOpenSettings) {
-        await openLocationSettings();
-      }
+      if (autoOpenSettings) await openLocationSettings();
       return null;
     } on PermissionDeniedException catch (e) {
       debugPrint('📍 Permission denied: $e');
-      if (autoOpenSettings) {
-        await openAppSettings();
-      }
+      if (autoOpenSettings) await openAppSettings();
       return null;
     } catch (e) {
       debugPrint('📍 Location error: $e');

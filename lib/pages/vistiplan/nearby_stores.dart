@@ -197,6 +197,214 @@ class _StoreLocationTextState extends State<StoreLocationText> {
   }
 }
 
+class StoreRouteInfo {
+  final double distanceKm;
+  final int durationMinutes;
+
+  const StoreRouteInfo({
+    required this.distanceKm,
+    required this.durationMinutes,
+  });
+}
+
+class StoreRouteBox extends StatefulWidget {
+  final double? currentLatitude;
+  final double? currentLongitude;
+  final double? storeLatitude;
+  final double? storeLongitude;
+  final double? straightDistanceKm;
+
+  const StoreRouteBox({
+    super.key,
+    required this.currentLatitude,
+    required this.currentLongitude,
+    required this.storeLatitude,
+    required this.storeLongitude,
+    required this.straightDistanceKm,
+  });
+
+  static final Map<String, StoreRouteInfo> _cache = {};
+
+  static String _key(
+    double currentLatitude,
+    double currentLongitude,
+    double storeLatitude,
+    double storeLongitude,
+  ) {
+    return '${currentLatitude.toStringAsFixed(5)},'
+        '${currentLongitude.toStringAsFixed(5)}>'
+        '${storeLatitude.toStringAsFixed(5)},'
+        '${storeLongitude.toStringAsFixed(5)}';
+  }
+
+  @override
+  State<StoreRouteBox> createState() => _StoreRouteBoxState();
+}
+
+class _StoreRouteBoxState extends State<StoreRouteBox> {
+  StoreRouteInfo? _route;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRoute();
+  }
+
+  @override
+  void didUpdateWidget(covariant StoreRouteBox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentLatitude != widget.currentLatitude ||
+        oldWidget.currentLongitude != widget.currentLongitude ||
+        oldWidget.storeLatitude != widget.storeLatitude ||
+        oldWidget.storeLongitude != widget.storeLongitude) {
+      _loadRoute();
+    }
+  }
+
+  Future<void> _loadRoute() async {
+    final currentLatitude = widget.currentLatitude;
+    final currentLongitude = widget.currentLongitude;
+    final storeLatitude = widget.storeLatitude;
+    final storeLongitude = widget.storeLongitude;
+
+    if (currentLatitude == null ||
+        currentLongitude == null ||
+        storeLatitude == null ||
+        storeLongitude == null) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+
+    final key = StoreRouteBox._key(
+      currentLatitude,
+      currentLongitude,
+      storeLatitude,
+      storeLongitude,
+    );
+    final cached = StoreRouteBox._cache[key];
+    if (cached != null) {
+      if (mounted) {
+        setState(() {
+          _route = cached;
+          _loading = false;
+        });
+      }
+      return;
+    }
+
+    if (mounted) setState(() => _loading = true);
+
+    try {
+      final response = await Dio().get(
+        'https://router.project-osrm.org/route/v1/driving/'
+        '$currentLongitude,$currentLatitude;'
+        '$storeLongitude,$storeLatitude',
+        queryParameters: {
+          'overview': 'false',
+          'alternatives': 'false',
+          'steps': 'false',
+        },
+        options: Options(headers: {'Accept': 'application/json'}),
+      );
+
+      final data = response.data;
+      if (data is! Map<String, dynamic> || data['code'] != 'Ok') {
+        throw const FormatException('OSRM route unavailable');
+      }
+
+      final routes = data['routes'];
+      if (routes is! List || routes.isEmpty) {
+        throw const FormatException('OSRM route unavailable');
+      }
+
+      final route = routes.first;
+      if (route is! Map) {
+        throw const FormatException('Invalid OSRM route');
+      }
+
+      final distance = (route['distance'] as num?)?.toDouble();
+      final duration = (route['duration'] as num?)?.toDouble();
+      if (distance == null || duration == null) {
+        throw const FormatException('Invalid OSRM route values');
+      }
+
+      final result = StoreRouteInfo(
+        distanceKm: distance / 1000,
+        durationMinutes: (duration / 60).ceil() < 1
+            ? 1
+            : (duration / 60).ceil(),
+      );
+
+      StoreRouteBox._cache[key] = result;
+      if (mounted) {
+        setState(() {
+          _route = result;
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final distanceKm = _route?.distanceKm ?? widget.straightDistanceKm;
+    final durationMinutes = _route?.durationMinutes;
+    final fallbackMinutes = widget.straightDistanceKm == null
+        ? null
+        : (widget.straightDistanceKm! * 2).ceil();
+
+    final distance = distanceKm == null
+        ? '—'
+        : '${distanceKm.toStringAsFixed(distanceKm < 10 ? 1 : 0)} km';
+    final eta = durationMinutes == null
+        ? fallbackMinutes == null
+              ? 'ETA —'
+              : '≈$fallbackMinutes min'
+        : '≈$durationMinutes min';
+
+    return Container(
+      width: 72,
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 7),
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        children: [
+          Icon(Icons.near_me, size: 15, color: colors.onSecondaryContainer),
+          const SizedBox(height: 2),
+          if (_loading)
+            SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(
+                strokeWidth: 1.5,
+                color: colors.onSecondaryContainer,
+              ),
+            )
+          else
+            Text(
+              distance,
+              style: TextStyle(
+                color: colors.onSecondaryContainer,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          Text(
+            eta,
+            style: TextStyle(color: colors.onSecondaryContainer, fontSize: 9),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class NearbyStoresPage extends ConsumerStatefulWidget {
   const NearbyStoresPage({super.key});
 
@@ -211,6 +419,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
   Position? _position;
   String? _locationName;
   DateTime? _locationUpdatedAt;
+  int _locationRequestId = 0;
 
   bool _isRefreshingLocation = true;
   bool _showFilters = true;
@@ -237,13 +446,21 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
   }
 
   Future<void> _refreshLocation({bool showMessage = true}) async {
+    final requestId = ++_locationRequestId;
     if (mounted) {
-      setState(() => _isRefreshingLocation = true);
+      setState(() {
+        _isRefreshingLocation = true;
+        _position = null;
+        _locationName = null;
+        _locationUpdatedAt = null;
+      });
     }
 
     final position = await _locationService.getCurrentPosition(
       autoOpenSettings: false,
+      forceLocationManager: true,
     );
+    if (!mounted || requestId != _locationRequestId) return;
 
     String? locationName;
 
@@ -276,7 +493,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
           '${position.longitude.toStringAsFixed(4)}';
     }
 
-    if (!mounted) return;
+    if (!mounted || requestId != _locationRequestId) return;
 
     setState(() {
       _position = position;
@@ -1210,23 +1427,23 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
                     ),
                   ),
                   const SizedBox(width: 7),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(9),
-                    child: SizedBox(
-                      width: 48,
-                      height: 48,
-                      child: imageUrl == null
-                          ? _imagePlaceholder(store, colorScheme)
-                          : CachedNetworkImage(
-                              imageUrl: imageUrl,
-                              fit: BoxFit.cover,
-                              placeholder: (context, url) =>
-                                  _imagePlaceholder(store, colorScheme),
-                              errorWidget: (context, url, error) =>
-                                  _imagePlaceholder(store, colorScheme),
-                            ),
-                    ),
-                  ),
+                  // ClipRRect(
+                  //   borderRadius: BorderRadius.circular(9),
+                  //   child: SizedBox(
+                  //     width: 48,
+                  //     height: 48,
+                  //     child: imageUrl == null
+                  //         ? _imagePlaceholder(store, colorScheme)
+                  //         : CachedNetworkImage(
+                  //             imageUrl: imageUrl,
+                  //             fit: BoxFit.cover,
+                  //             placeholder: (context, url) =>
+                  //                 _imagePlaceholder(store, colorScheme),
+                  //             errorWidget: (context, url, error) =>
+                  //                 _imagePlaceholder(store, colorScheme),
+                  //           ),
+                  //   ),
+                  // ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Column(
@@ -1257,7 +1474,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
                       children: [
                         _statusBadge(status, statusColor),
                         const SizedBox(height: 5),
-                        _distanceBox(distanceKm, colorScheme),
+                        _storeRouteBox(store, distanceKm),
                       ],
                     ),
                   ],
@@ -1271,7 +1488,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
                   children: [
                     Flexible(child: _statusBadge(status, statusColor)),
                     const SizedBox(width: 8),
-                    _distanceBox(distanceKm, colorScheme),
+                    _storeRouteBox(store, distanceKm),
                   ],
                 ),
               ],
@@ -1461,40 +1678,13 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
     );
   }
 
-  Widget _distanceBox(double? distanceKm, ColorScheme colors) {
-    final distance = distanceKm == null
-        ? '—'
-        : '${distanceKm.toStringAsFixed(distanceKm < 10 ? 1 : 0)} km';
-
-    final eta = distanceKm == null
-        ? 'ETA —'
-        : '≈${(distanceKm * 2).ceil()} min';
-
-    return Container(
-      width: 72,
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 7),
-      decoration: BoxDecoration(
-        color: colors.secondaryContainer,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        children: [
-          Icon(Icons.near_me, size: 15, color: colors.onSecondaryContainer),
-          const SizedBox(height: 2),
-          Text(
-            distance,
-            style: TextStyle(
-              color: colors.onSecondaryContainer,
-              fontSize: 11,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          Text(
-            eta,
-            style: TextStyle(color: colors.onSecondaryContainer, fontSize: 9),
-          ),
-        ],
-      ),
+  Widget _storeRouteBox(PartnerDetailedInfo store, double? straightDistanceKm) {
+    return StoreRouteBox(
+      currentLatitude: _position?.latitude,
+      currentLongitude: _position?.longitude,
+      storeLatitude: store.latitude,
+      storeLongitude: store.longitude,
+      straightDistanceKm: straightDistanceKm,
     );
   }
 
