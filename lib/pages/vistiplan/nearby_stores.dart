@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart';
 import 'package:dms_app/models/partner.dart';
 import 'package:dms_app/models/visit_info.dart';
 import 'package:dms_app/pages/vistiplan/in_visit.dart';
@@ -19,8 +20,9 @@ import 'package:google_maps_flutter/google_maps_flutter.dart' as google_maps;
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart' as geo;
 
-final approvedNearbyVisitsProvider =
-    FutureProvider.autoDispose<List<Visit>>((ref) async {
+final approvedNearbyVisitsProvider = FutureProvider.autoDispose<List<Visit>>((
+  ref,
+) async {
   final auth = ref.watch(authProvider);
   final repo = ref.read(visitRepositoryProvider);
 
@@ -41,12 +43,165 @@ final approvedNearbyVisitsProvider =
       .toList();
 });
 
+class StoreLocationText extends StatefulWidget {
+  final double? latitude;
+  final double? longitude;
+
+  const StoreLocationText({
+    super.key,
+    required this.latitude,
+    required this.longitude,
+  });
+
+  static final Map<String, String> _cache = {};
+
+  static String? cachedValue(double? latitude, double? longitude) {
+    if (latitude == null || longitude == null) return null;
+    return _cache[_coordinateKey(latitude, longitude)];
+  }
+
+  static String _coordinateKey(double latitude, double longitude) {
+    return '${latitude.toStringAsFixed(6)},${longitude.toStringAsFixed(6)}';
+  }
+
+  @override
+  State<StoreLocationText> createState() => _StoreLocationTextState();
+}
+
+class _StoreLocationTextState extends State<StoreLocationText> {
+  String? _location;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLocation();
+  }
+
+  @override
+  void didUpdateWidget(covariant StoreLocationText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.latitude != widget.latitude ||
+        oldWidget.longitude != widget.longitude) {
+      _loadLocation();
+    }
+  }
+
+  Future<void> _loadLocation() async {
+    final latitude = widget.latitude;
+    final longitude = widget.longitude;
+    if (latitude == null || longitude == null) {
+      if (mounted) setState(() => _location = 'Location unavailable');
+      return;
+    }
+
+    final key = StoreLocationText._coordinateKey(latitude, longitude);
+    final cached = StoreLocationText._cache[key];
+    if (cached != null) {
+      if (mounted) setState(() => _location = cached);
+      return;
+    }
+
+    if (mounted) setState(() => _loading = true);
+
+    try {
+      final response = await Dio().get(
+        'https://nominatim.openstreetmap.org/reverse',
+        queryParameters: {
+          'lat': latitude,
+          'lon': longitude,
+          'format': 'jsonv2',
+          'addressdetails': 1,
+          'zoom': 18,
+        },
+        options: Options(
+          headers: {
+            'User-Agent': 'DMS-Cement-Mobile-App',
+            'Accept': 'application/json',
+          },
+        ),
+      );
+
+      final data = response.data;
+      if (data is! Map<String, dynamic>) {
+        throw const FormatException('Invalid OpenStreetMap response');
+      }
+
+      final address = data['address'];
+      final parts = <String>[];
+      if (address is Map) {
+        for (final field in [
+          'road',
+          'pedestrian',
+          'neighbourhood',
+          'suburb',
+          'village',
+          'town',
+          'city',
+          'city_district',
+          'county',
+        ]) {
+          final value = address[field];
+          if (value is String && value.trim().isNotEmpty) {
+            final trimmed = value.trim();
+            if (!parts.contains(trimmed)) parts.add(trimmed);
+          }
+          if (parts.length == 2) break;
+        }
+      }
+
+      final displayName = data['display_name'];
+      if (parts.isEmpty &&
+          displayName is String &&
+          displayName.trim().isNotEmpty) {
+        parts.addAll(
+          displayName
+              .split(',')
+              .map((part) => part.trim())
+              .where((part) => part.isNotEmpty)
+              .take(2),
+        );
+      }
+
+      final result = parts.isEmpty
+          ? '${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)}'
+          : parts.join(', ');
+
+      StoreLocationText._cache[key] = result;
+      if (mounted) setState(() => _location = result);
+    } catch (_) {
+      final result =
+          '${latitude.toStringAsFixed(5)}, ${longitude.toStringAsFixed(5)}';
+      StoreLocationText._cache[key] = result;
+      if (mounted) setState(() => _location = result);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final value =
+        _location ??
+        (_loading ? 'Loading location...' : 'Location unavailable');
+
+    return Text(
+      value,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: theme.colorScheme.onSecondaryContainer,
+      ),
+    );
+  }
+}
+
 class NearbyStoresPage extends ConsumerStatefulWidget {
   const NearbyStoresPage({super.key});
 
   @override
-  ConsumerState<NearbyStoresPage> createState() =>
-      _NearbyStoresPageState();
+  ConsumerState<NearbyStoresPage> createState() => _NearbyStoresPageState();
 }
 
 class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
@@ -94,8 +249,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
 
     if (position != null) {
       try {
-        final placemarks =
-            await native_geocoding.placemarkFromCoordinates(
+        final placemarks = await native_geocoding.placemarkFromCoordinates(
           position.latitude,
           position.longitude,
         );
@@ -107,19 +261,14 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
             placemark.subLocality,
             placemark.locality,
             placemark.administrativeArea,
-          ]
-              .whereType<String>()
-              .where((part) => part.isNotEmpty)
-              .toSet();
+          ].whereType<String>().where((part) => part.isNotEmpty).toSet();
 
           if (parts.isNotEmpty) {
             locationName = parts.join(', ');
           }
         }
       } catch (error) {
-        debugPrint(
-          'Nearby stores reverse geocoding failed: $error',
-        );
+        debugPrint('Nearby stores reverse geocoding failed: $error');
       }
 
       locationName ??=
@@ -132,8 +281,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
     setState(() {
       _position = position;
       _locationName = locationName;
-      _locationUpdatedAt =
-          position == null ? null : DateTime.now();
+      _locationUpdatedAt = position == null ? null : DateTime.now();
       _isRefreshingLocation = false;
     });
 
@@ -159,14 +307,8 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
 
     return const geo.Distance().as(
       geo.LengthUnit.Kilometer,
-      geo.LatLng(
-        _position!.latitude,
-        _position!.longitude,
-      ),
-      geo.LatLng(
-        partner.latitude!,
-        partner.longitude!,
-      ),
+      geo.LatLng(_position!.latitude, _position!.longitude),
+      geo.LatLng(partner.latitude!, partner.longitude!),
     );
   }
 
@@ -177,7 +319,8 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
     final query = _searchQuery.trim().toLowerCase();
 
     final filtered = stores.where((store) {
-      final matchesQuery = query.isEmpty ||
+      final matchesQuery =
+          query.isEmpty ||
           [
             store.shopName,
             store.name,
@@ -185,28 +328,20 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
             store.mobile,
             store.id?.toString(),
           ].whereType<String>().any(
-                (value) => value.toLowerCase().contains(query),
-              );
+            (value) => value.toLowerCase().contains(query),
+          );
 
       final matchesTerritory =
-          _territory == 'All' ||
-              store.districtName == _territory;
+          _territory == 'All' || store.districtName == _territory;
 
-      final matchesArea =
-          _area == 'All' ||
-              store.postcodeDisplay == _area;
+      final matchesArea = _area == 'All' || store.postcodeDisplay == _area;
 
-      final matchesRoute =
-          _route == 'All' ||
-              store.postcodeDisplay == _route;
+      final matchesRoute = _route == 'All' || store.postcodeDisplay == _route;
 
-      final matchesZone =
-          _zone == 'All' ||
-              store.districtName == _zone;
+      final matchesZone = _zone == 'All' || store.districtName == _zone;
 
       final matchesStoreFilter = switch (_storeFilter) {
-        'Nearby (<1 km)' =>
-          (_distanceKm(store) ?? double.infinity) < 1,
+        'Nearby (<1 km)' => (_distanceKm(store) ?? double.infinity) < 1,
         _ => true,
       };
 
@@ -257,19 +392,14 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
     List<PartnerDetailedInfo> stores,
     String Function(PartnerDetailedInfo) valueOf,
   ) {
-    final values = stores
-        .map(valueOf)
-        .where((value) => value.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort();
+    final values =
+        stores.map(valueOf).where((value) => value.isNotEmpty).toSet().toList()
+          ..sort();
 
     return ['All', ...values];
   }
 
-  List<PartnerDetailedInfo> _storesFromApprovedVisits(
-    List<Visit> visits,
-  ) {
+  List<PartnerDetailedInfo> _storesFromApprovedVisits(List<Visit> visits) {
     final stores = <PartnerDetailedInfo>[];
     final addedPartnerIds = <int>{};
 
@@ -303,10 +433,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
     return stores;
   }
 
-  Visit? _visitFor(
-    List<Visit> visits,
-    PartnerDetailedInfo partner,
-  ) {
+  Visit? _visitFor(List<Visit> visits, PartnerDetailedInfo partner) {
     for (final visit in visits) {
       if (visit.visitTargetType == VisitTargetType.partner &&
           visit.partnerInfo?.partnerId == partner.id) {
@@ -317,16 +444,26 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
     return null;
   }
 
+  String _visitPurpose(Visit? visit) {
+    final notes = visit?.notes?.trim();
+    if (notes != null && notes.isNotEmpty) {
+      return notes;
+    }
+
+    return visit?.visitPurposeDisplay?.trim().isNotEmpty == true
+        ? visit!.visitPurposeDisplay!.trim()
+        : '—';
+  }
+
   Future<void> _startVisit(Visit? visit) async {
     if (visit?.status == VisitStatus.started) {
-      await Navigator.of(context).push(
-        ScaleRoute(page: InVisit(visit: visit!)),
-      );
+      await Navigator.of(
+        context,
+      ).push(ScaleRoute(page: InVisit(visit: visit!)));
       return;
     }
 
-    if (visit?.status != VisitStatus.approved ||
-        visit?.id == null) {
+    if (visit?.status != VisitStatus.approved || visit?.id == null) {
       CustomSnackBar.showWarning(
         context,
         'There is no approved visit plan for this store today.',
@@ -336,18 +473,12 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
 
     final result = await ref
         .read(visitRepositoryProvider)
-        .startVisit(
-          visit!.id!,
-          ref.read(authProvider).token,
-        );
+        .startVisit(visit!.id!, ref.read(authProvider).token);
 
     if (!mounted) return;
 
     if (result.isSuccess) {
-      CustomSnackBar.showSuccess(
-        context,
-        'Visit started.',
-      );
+      CustomSnackBar.showSuccess(context, 'Visit started.');
 
       ref.invalidate(approvedNearbyVisitsProvider);
     } else {
@@ -358,10 +489,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
     }
   }
 
-  void _showStoreDetails(
-    PartnerDetailedInfo store,
-    Visit? visit,
-  ) {
+  void _showStoreDetails(PartnerDetailedInfo store, Visit? visit) {
     final theme = Theme.of(context);
 
     showModalBottomSheet<void>(
@@ -376,12 +504,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
               maxHeight: MediaQuery.sizeOf(context).height * 0.85,
             ),
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(
-                20,
-                4,
-                20,
-                24,
-              ),
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -394,52 +517,30 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  _detailLine('Retailer ID', store.id?.toString() ?? '—'),
                   _detailLine(
-                    'Retailer ID',
-                    store.id?.toString() ?? '—',
+                    'Location',
+                    StoreLocationText.cachedValue(
+                          store.latitude,
+                          store.longitude,
+                        ) ??
+                        'Loading location...',
                   ),
-                  _detailLine(
-                    'Address',
-                    store.address ?? 'Address not available',
-                  ),
-                  _detailLine(
-                    'Phone',
-                    store.mobile ?? 'Not available',
-                  ),
-                  _detailLine(
-                    'Territory',
-                    store.districtName ?? '—',
-                  ),
-                  _detailLine(
-                    'Route',
-                    store.postcodeDisplay ?? '—',
-                  ),
+                  _detailLine('Phone', store.mobile ?? 'Not available'),
                   _detailLine(
                     'Visit status',
                     visit?.statusDisplay ?? 'Approved',
                   ),
-                  _detailLine(
-                    'Visit date',
-                    visit?.visitDate ?? '—',
-                  ),
+                  _detailLine('Visit date', visit?.visitDate ?? '—'),
                   _detailLine(
                     'Expected time',
                     visit?.expectedTime == null
                         ? '—'
                         : doubleToAmPm(visit!.expectedTime!),
                   ),
-                  _detailLine(
-                    'Purpose',
-                    visit?.visitPurposeDisplay ?? '—',
-                  ),
-                  _detailLine(
-                    'Priority',
-                    visit?.priority ?? '—',
-                  ),
-                  _detailLine(
-                    'Notes',
-                    visit?.notes ?? 'No notes',
-                  ),
+                  _detailLine('Purpose', _visitPurpose(visit)),
+                  _detailLine('Priority', visit?.priority ?? '—'),
+                  _detailLine('Notes', visit?.notes ?? 'No notes'),
                 ],
               ),
             ),
@@ -503,10 +604,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
         leadingWidth: 56,
         leading: IconButton(
           tooltip: 'Back',
-          icon: Icon(
-            Icons.arrow_back,
-            color: colorScheme.primary,
-          ),
+          icon: Icon(Icons.arrow_back, color: colorScheme.primary),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
         actions: [
@@ -514,10 +612,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
           IconButton(
             tooltip: 'Refresh',
             onPressed: _refreshAll,
-            icon: Icon(
-              Icons.refresh,
-              color: colorScheme.primary,
-            ),
+            icon: Icon(Icons.refresh, color: colorScheme.primary),
           ),
         ],
       ),
@@ -525,19 +620,13 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
         top: false,
         child: visitsAsync.when(
           loading: () => Center(
-            child: CircularProgressIndicator(
-              color: colorScheme.primary,
-            ),
+            child: CircularProgressIndicator(color: colorScheme.primary),
           ),
           error: (error, stackTrace) => _loadError(),
           data: (approvedVisits) {
-            final stores =
-                _storesFromApprovedVisits(approvedVisits);
+            final stores = _storesFromApprovedVisits(approvedVisits);
 
-            final filteredStores = _filteredStores(
-              stores,
-              approvedVisits,
-            );
+            final filteredStores = _filteredStores(stores, approvedVisits);
 
             return Column(
               children: [
@@ -555,10 +644,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
                 Expanded(
                   child: _showMap
                       ? _mapView(filteredStores)
-                      : _storesList(
-                          filteredStores,
-                          approvedVisits,
-                        ),
+                      : _storesList(filteredStores, approvedVisits),
                 ),
               ],
             );
@@ -577,9 +663,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
       decoration: BoxDecoration(
         color: colors.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: colors.outlineVariant,
-        ),
+        border: Border.all(color: colors.outlineVariant),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -601,14 +685,9 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
         setState(() => _showMap = label == 'Map');
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 10,
-          vertical: 8,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: selected
-              ? colorScheme.primary
-              : Colors.transparent,
+          color: selected ? colorScheme.primary : Colors.transparent,
           borderRadius: BorderRadius.circular(9),
         ),
         child: Text(
@@ -616,9 +695,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: selected
-                ? colorScheme.surface
-                : colorScheme.tertiaryFixed,
+            color: selected ? colorScheme.surface : colorScheme.tertiaryFixed,
           ),
         ),
       ),
@@ -631,16 +708,11 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
 
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 11,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       decoration: BoxDecoration(
         color: colorScheme.surface,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: colorScheme.outlineVariant,
-        ),
+        border: Border.all(color: colorScheme.outlineVariant),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withAlpha(15),
@@ -651,11 +723,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
       ),
       child: Row(
         children: [
-          Icon(
-            Icons.location_on,
-            color: colorScheme.tertiaryFixed,
-            size: 28,
-          ),
+          Icon(Icons.location_on, color: colorScheme.tertiaryFixed, size: 28),
           const SizedBox(width: 9),
           Expanded(
             child: Column(
@@ -700,8 +768,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
               minimumSize: const Size(0, 40),
               padding: const EdgeInsets.symmetric(horizontal: 6),
             ),
-            onPressed:
-                _isRefreshingLocation ? null : _refreshLocation,
+            onPressed: _isRefreshingLocation ? null : _refreshLocation,
             child: _isRefreshingLocation
                 ? SizedBox(
                     width: 16,
@@ -737,14 +804,10 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
                 setState(() => _searchQuery = value);
               },
               cursorColor: colorScheme.primary,
-              style: TextStyle(
-                color: colorScheme.onSecondaryContainer,
-              ),
+              style: TextStyle(color: colorScheme.onSecondaryContainer),
               decoration: InputDecoration(
                 hintText: 'Search stores...',
-                hintStyle: TextStyle(
-                  color: colorScheme.tertiaryFixed,
-                ),
+                hintStyle: TextStyle(color: colorScheme.tertiaryFixed),
                 prefixIcon: Icon(
                   Icons.search,
                   color: colorScheme.tertiaryFixed,
@@ -766,21 +829,15 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
                 fillColor: colorScheme.surface,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(
-                    color: colorScheme.outlineVariant,
-                  ),
+                  borderSide: BorderSide(color: colorScheme.outlineVariant),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(
-                    color: colorScheme.outlineVariant,
-                  ),
+                  borderSide: BorderSide(color: colorScheme.outlineVariant),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide(
-                    color: colorScheme.primary,
-                  ),
+                  borderSide: BorderSide(color: colorScheme.primary),
                 ),
               ),
             ),
@@ -795,10 +852,7 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
             style: OutlinedButton.styleFrom(
               foregroundColor: colorScheme.primary,
               side: BorderSide(color: colorScheme.outline),
-              padding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 14,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
             ),
           ),
         ],
@@ -806,100 +860,86 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
     );
   }
 
-    Widget _filterRow(List<PartnerDetailedInfo> stores) {
+  Widget _filterRow(List<PartnerDetailedInfo> stores) {
     final territories = _optionsFor(
       stores,
       (store) => store.districtName ?? '',
     );
 
-    final areas = _optionsFor(
-      stores,
-      (store) => store.postcodeDisplay ?? '',
-    );
+    final areas = _optionsFor(stores, (store) => store.postcodeDisplay ?? '');
+
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
 
     return SizedBox(
-      height: 44,
+      height: 48,
       child: Row(
         children: [
+          // Horizontally scrollable filters.
           Expanded(
             child: SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.only(left: 12),
+              padding: const EdgeInsets.only(left: 12, right: 8),
               child: Row(
                 children: [
                   _allFilterButton(),
 
-                  _filterDropdown(
-                    'Territory',
-                    territories,
-                    _territory,
-                    (value) {
-                      setState(() => _territory = value);
-                    },
-                  ),
+                  _filterDropdown('Territory', territories, _territory, (
+                    value,
+                  ) {
+                    setState(() => _territory = value);
+                  }),
 
-                  _filterDropdown(
-                    'Area',
-                    areas,
-                    _area,
-                    (value) {
-                      setState(() => _area = value);
-                    },
-                  ),
+                  _filterDropdown('Area', areas, _area, (value) {
+                    setState(() => _area = value);
+                  }),
 
-                  _filterDropdown(
-                    'Route',
-                    areas,
-                    _route,
-                    (value) {
-                      setState(() => _route = value);
-                    },
-                  ),
+                  _filterDropdown('Route', areas, _route, (value) {
+                    setState(() => _route = value);
+                  }),
 
-                  _filterDropdown(
-                    'Zone',
-                    territories,
-                    _zone,
-                    (value) {
-                      setState(() => _zone = value);
-                    },
-                  ),
+                  _filterDropdown('Zone', territories, _zone, (value) {
+                    setState(() => _zone = value);
+                  }),
                 ],
               ),
             ),
           ),
 
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
+          // Fixed sort control on the right.
+          Container(
+            height: 36,
+            padding: const EdgeInsets.only(left: 6, right: 12),
+            decoration: BoxDecoration(
+              color: themeData.scaffoldBackgroundColor,
+              border: Border(
+                left: BorderSide(color: colorScheme.outlineVariant),
+              ),
+            ),
             child: DropdownButton<String>(
               value: _sortOrder,
+              isDense: true,
               underline: const SizedBox.shrink(),
-              dropdownColor: Theme.of(context).colorScheme.surface,
-              icon: Icon(
-                Icons.swap_vert,
-                size: 18,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              style: TextStyle(
-                color: Theme.of(context)
-                    .colorScheme
-                    .onSecondaryContainer,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-              items: const [
+              dropdownColor: colorScheme.surface,
+
+              // The only visible icon when the menu is closed.
+              icon: Icon(Icons.swap_vert, size: 21, color: colorScheme.primary),
+
+              // Hide the selected item's text.
+              selectedItemBuilder: (context) {
+                return List.generate(3, (_) => const SizedBox.shrink());
+              },
+
+              items: [
                 DropdownMenuItem(
                   value: 'Nearest First',
                   child: Text('Nearest First'),
                 ),
                 DropdownMenuItem(
                   value: 'Farthest First',
-                  child: Text('Farthest'),
+                  child: Text('Farthest First'),
                 ),
-                DropdownMenuItem(
-                  value: 'A–Z',
-                  child: Text('A–Z'),
-                ),
+                DropdownMenuItem(value: 'A–Z', child: Text('A–Z')),
               ],
               onChanged: (value) {
                 if (value != null) {
@@ -914,127 +954,112 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
   }
 
   Widget _allFilterButton() {
-  final themeData = Theme.of(context);
-  final colorScheme = themeData.colorScheme;
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
 
-  final isSelected = _storeFilter == 'All' &&
-      _territory == 'All' &&
-      _area == 'All' &&
-      _route == 'All' &&
-      _zone == 'All';
+    final isSelected =
+        _storeFilter == 'All' &&
+        _territory == 'All' &&
+        _area == 'All' &&
+        _route == 'All' &&
+        _zone == 'All';
 
-  return InkWell(
-    borderRadius: BorderRadius.circular(9),
-    onTap: () {
-      setState(() {
-        _storeFilter = 'All';
-        _territory = 'All';
-        _area = 'All';
-        _route = 'All';
-        _zone = 'All';
-      });
-    },
-    child: Container(
-      margin: const EdgeInsets.only(right: 6),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 7,
-      ),
-      decoration: BoxDecoration(
-        color: isSelected
-            ? colorScheme.primary
-            : colorScheme.surface,
-        border: Border.all(
-          color: isSelected
-              ? colorScheme.primary
-              : colorScheme.outlineVariant,
+    return InkWell(
+      borderRadius: BorderRadius.circular(9),
+      onTap: () {
+        setState(() {
+          _storeFilter = 'All';
+          _territory = 'All';
+          _area = 'All';
+          _route = 'All';
+          _zone = 'All';
+        });
+      },
+      child: Container(
+        margin: const EdgeInsets.only(right: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: isSelected ? colorScheme.primary : colorScheme.surface,
+          border: Border.all(
+            color: isSelected
+                ? colorScheme.primary
+                : colorScheme.outlineVariant,
+          ),
+          borderRadius: BorderRadius.circular(9),
         ),
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: Text(
-        'All',
-        style: themeData.textTheme.bodySmall?.copyWith(
-          color: isSelected
-              ? colorScheme.onPrimary
-              : colorScheme.onSecondaryContainer,
-          fontWeight: FontWeight.w600,
+        child: Text(
+          'All',
+          style: themeData.textTheme.bodySmall?.copyWith(
+            color: isSelected
+                ? colorScheme.onPrimary
+                : colorScheme.onSecondaryContainer,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
-    ),
-  );
-}
-
-Widget _filterDropdown(
-  String label,
-  List<String> options,
-  String selected,
-  ValueChanged<String> onChanged,
-) {
-  final themeData = Theme.of(context);
-  final colorScheme = themeData.colorScheme;
-
-  final value = options.contains(selected) ? selected : 'All';
-
-  String displayLabel(String option) {
-    if (option == 'All') {
-      return label == 'All' ? 'All' : ' $label';
-    }
-
-    return option;
+    );
   }
 
-  return PopupMenuButton<String>(
-    tooltip: label,
-    position: PopupMenuPosition.under,
-    offset: const Offset(0, 4),
-    color: colorScheme.surface,
-    onSelected: onChanged,
-    itemBuilder: (context) {
-      return options.map((option) {
-        return PopupMenuItem<String>(
-          value: option,
-          child: Text(
-            displayLabel(option),
-            style: themeData.textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSecondaryContainer,
+  Widget _filterDropdown(
+    String label,
+    List<String> options,
+    String selected,
+    ValueChanged<String> onChanged,
+  ) {
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    final value = options.contains(selected) ? selected : 'All';
+
+    final displayText = value == 'All' ? label : value;
+
+    return PopupMenuButton<String>(
+      tooltip: label,
+      position: PopupMenuPosition.under,
+      offset: const Offset(0, 4),
+      color: colorScheme.surface,
+      onSelected: onChanged,
+      itemBuilder: (context) {
+        return options.map((option) {
+          return PopupMenuItem<String>(
+            value: option,
+            child: Text(
+              option == 'All' ? 'All' : option,
+              style: themeData.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSecondaryContainer,
+              ),
             ),
-          ),
-        );
-      }).toList();
-    },
-    child: Container(
-      margin: const EdgeInsets.only(right: 6),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 8,
-        vertical: 7,
-      ),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        border: Border.all(
-          color: colorScheme.outlineVariant,
+          );
+        }).toList();
+      },
+      child: Container(
+        margin: const EdgeInsets.only(right: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+        decoration: BoxDecoration(
+          color: colorScheme.surface,
+          border: Border.all(color: colorScheme.outlineVariant),
+          borderRadius: BorderRadius.circular(9),
         ),
-        borderRadius: BorderRadius.circular(9),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            displayLabel(value),
-            style: themeData.textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSecondaryContainer,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              displayText,
+              style: themeData.textTheme.bodySmall?.copyWith(
+                color: colorScheme.onSecondaryContainer,
+              ),
             ),
-          ),
-          const SizedBox(width: 4),
-          Icon(
-            Icons.keyboard_arrow_down,
-            size: 17,
-            color: colorScheme.tertiaryFixed,
-          ),
-        ],
+            const SizedBox(width: 4),
+            Icon(
+              Icons.keyboard_arrow_down,
+              size: 17,
+              color: colorScheme.tertiaryFixed,
+            ),
+          ],
+        ),
       ),
-    ),
-  );
-}
+    );
+  }
 
   Widget _summaryRow({
     required int assigned,
@@ -1057,27 +1082,18 @@ Widget _filterDropdown(
           return Expanded(
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 3),
-              padding: const EdgeInsets.symmetric(
-                vertical: 8,
-                horizontal: 5,
-              ),
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 5),
               decoration: BoxDecoration(
                 color: colorScheme.surface,
                 borderRadius: BorderRadius.circular(11),
-                border: Border.all(
-                  color: colorScheme.outlineVariant,
-                ),
+                border: Border.all(color: colorScheme.outlineVariant),
               ),
               child: Column(
                 children: [
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(
-                        item.$1,
-                        size: 16,
-                        color: colorScheme.primary,
-                      ),
+                      Icon(item.$1, size: 16, color: colorScheme.primary),
                       const SizedBox(width: 5),
                       Flexible(
                         child: Text(
@@ -1109,10 +1125,7 @@ Widget _filterDropdown(
     );
   }
 
-  Widget _storesList(
-    List<PartnerDetailedInfo> stores,
-    List<Visit> visits,
-  ) {
+  Widget _storesList(List<PartnerDetailedInfo> stores, List<Visit> visits) {
     final themeData = Theme.of(context);
     final colorScheme = themeData.colorScheme;
 
@@ -1134,37 +1147,29 @@ Widget _filterDropdown(
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
       itemCount: stores.length,
-      separatorBuilder: (context, index) =>
-          const SizedBox(height: 10),
+      separatorBuilder: (context, index) => const SizedBox(height: 10),
       itemBuilder: (context, index) {
         final store = stores[index];
 
-        return _storeCard(
-          index + 1,
-          store,
-          _visitFor(visits, store),
-        );
+        return _storeCard(index + 1, store, _visitFor(visits, store));
       },
     );
   }
 
-  Widget _storeCard(
-    int index,
-    PartnerDetailedInfo store,
-    Visit? visit,
-  ) {
+  Widget _storeCard(int index, PartnerDetailedInfo store, Visit? visit) {
     final themeData = Theme.of(context);
     final colorScheme = themeData.colorScheme;
 
     final distanceKm = _distanceKm(store);
-    final status = visit?.statusDisplay ?? 'No visit today';
+    final status = visit?.statusDisplay ?? 'Approved';
 
-    final statusColor = visit?.status?.color ??
+    final statusColor =
+        visit?.status?.color ??
         (visit?.status == VisitStatus.done
             ? const Color(0xFF21865B)
             : visit?.status == VisitStatus.missed
-                ? colorScheme.error
-                : colorScheme.tertiaryFixed);
+            ? colorScheme.error
+            : colorScheme.tertiaryFixed);
 
     final imageUrl = _imageUrl(store.imageUrl);
 
@@ -1173,9 +1178,7 @@ Widget _filterDropdown(
       decoration: BoxDecoration(
         color: colorScheme.surface,
         borderRadius: BorderRadius.circular(15),
-        border: Border.all(
-          color: colorScheme.outlineVariant,
-        ),
+        border: Border.all(color: colorScheme.outlineVariant),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withAlpha(15),
@@ -1218,40 +1221,29 @@ Widget _filterDropdown(
                               imageUrl: imageUrl,
                               fit: BoxFit.cover,
                               placeholder: (context, url) =>
-                                  _imagePlaceholder(
-                                store,
-                                colorScheme,
-                              ),
+                                  _imagePlaceholder(store, colorScheme),
                               errorWidget: (context, url, error) =>
-                                  _imagePlaceholder(
-                                store,
-                                colorScheme,
-                              ),
+                                  _imagePlaceholder(store, colorScheme),
                             ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Column(
-                      crossAxisAlignment:
-                          CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          store.shopName ??
-                              store.name ??
-                              'Retailer',
+                          store.shopName ?? store.name ?? 'Retailer',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: themeData.textTheme.bodyMedium
-                              ?.copyWith(
+                          style: themeData.textTheme.bodyMedium?.copyWith(
                             color: colorScheme.onSecondaryContainer,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
                         Text(
                           'ID: ${store.id ?? '—'}',
-                          style: themeData.textTheme.labelSmall
-                              ?.copyWith(
+                          style: themeData.textTheme.labelSmall?.copyWith(
                             color: colorScheme.tertiaryFixed,
                           ),
                         ),
@@ -1275,12 +1267,9 @@ Widget _filterDropdown(
               if (compact) ...[
                 const SizedBox(height: 8),
                 Row(
-                  mainAxisAlignment:
-                      MainAxisAlignment.spaceBetween,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Flexible(
-                      child: _statusBadge(status, statusColor),
-                    ),
+                    Flexible(child: _statusBadge(status, statusColor)),
                     const SizedBox(width: 8),
                     _distanceBox(distanceKm, colorScheme),
                   ],
@@ -1299,43 +1288,9 @@ Widget _filterDropdown(
                   ),
                   const SizedBox(width: 4),
                   Expanded(
-                    child: Text(
-                      store.address?.isNotEmpty == true
-                          ? store.address!
-                          : 'Address not available',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: themeData.textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSecondaryContainer,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 5),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Territory: ${store.districtName ?? '—'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: themeData.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.tertiaryFixed,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Route: ${store.postcodeDisplay ?? '—'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: themeData.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.tertiaryFixed,
-                      ),
+                    child: StoreLocationText(
+                      latitude: store.latitude,
+                      longitude: store.longitude,
                     ),
                   ),
                 ],
@@ -1356,8 +1311,8 @@ Widget _filterDropdown(
                 children: [
                   Expanded(
                     child: Text(
-                      'Purpose: ${visit?.visitPurposeDisplay ?? '—'}',
-                      maxLines: 1,
+                      'Purpose: ${_visitPurpose(visit)}',
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: themeData.textTheme.labelSmall?.copyWith(
                         color: colorScheme.tertiaryFixed,
@@ -1402,10 +1357,7 @@ Widget _filterDropdown(
   Widget _statusBadge(String status, Color statusColor) {
     return Container(
       constraints: const BoxConstraints(maxWidth: 110),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 7,
-        vertical: 4,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
       decoration: BoxDecoration(
         color: statusColor.withAlpha(25),
         borderRadius: BorderRadius.circular(20),
@@ -1423,10 +1375,7 @@ Widget _filterDropdown(
     );
   }
 
-  Widget _storeActions(
-    PartnerDetailedInfo store,
-    Visit? visit,
-  ) {
+  Widget _storeActions(PartnerDetailedInfo store, Visit? visit) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final narrow = constraints.maxWidth < 330;
@@ -1465,7 +1414,9 @@ Widget _filterDropdown(
         ];
 
         if (!narrow) {
-          return Row(children: actions);
+          return Row(
+            children: [for (final action in actions) Expanded(child: action)],
+          );
         }
 
         return Wrap(
@@ -1497,10 +1448,7 @@ Widget _filterDropdown(
     return Uri.parse(baseUrl).resolve(path).toString();
   }
 
-  Widget _imagePlaceholder(
-    PartnerDetailedInfo store,
-    ColorScheme colors,
-  ) {
+  Widget _imagePlaceholder(PartnerDetailedInfo store, ColorScheme colors) {
     final name = store.shopName ?? store.name ?? '';
 
     return Container(
@@ -1508,18 +1456,12 @@ Widget _filterDropdown(
       alignment: Alignment.center,
       child: Text(
         name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-        style: TextStyle(
-          color: colors.surface,
-          fontWeight: FontWeight.w700,
-        ),
+        style: TextStyle(color: colors.surface, fontWeight: FontWeight.w700),
       ),
     );
   }
 
-  Widget _distanceBox(
-    double? distanceKm,
-    ColorScheme colors,
-  ) {
+  Widget _distanceBox(double? distanceKm, ColorScheme colors) {
     final distance = distanceKm == null
         ? '—'
         : '${distanceKm.toStringAsFixed(distanceKm < 10 ? 1 : 0)} km';
@@ -1530,21 +1472,14 @@ Widget _filterDropdown(
 
     return Container(
       width: 72,
-      padding: const EdgeInsets.symmetric(
-        horizontal: 5,
-        vertical: 7,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 7),
       decoration: BoxDecoration(
         color: colors.secondaryContainer,
         borderRadius: BorderRadius.circular(10),
       ),
       child: Column(
         children: [
-          Icon(
-            Icons.near_me,
-            size: 15,
-            color: colors.onSecondaryContainer,
-          ),
+          Icon(Icons.near_me, size: 15, color: colors.onSecondaryContainer),
           const SizedBox(height: 2),
           Text(
             distance,
@@ -1556,10 +1491,7 @@ Widget _filterDropdown(
           ),
           Text(
             eta,
-            style: TextStyle(
-              color: colors.onSecondaryContainer,
-              fontSize: 9,
-            ),
+            style: TextStyle(color: colors.onSecondaryContainer, fontSize: 9),
           ),
         ],
       ),
@@ -1583,18 +1515,11 @@ Widget _filterDropdown(
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          vertical: 6,
-          horizontal: 2,
-        ),
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              icon,
-              size: 17,
-              color: actionColor,
-            ),
+            Icon(icon, size: 17, color: actionColor),
             const SizedBox(width: 4),
             Flexible(
               child: Text(
@@ -1603,9 +1528,7 @@ Widget _filterDropdown(
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 10,
-                  fontWeight: emphasized
-                      ? FontWeight.w800
-                      : FontWeight.w600,
+                  fontWeight: emphasized ? FontWeight.w800 : FontWeight.w600,
                   color: actionColor,
                 ),
               ),
@@ -1616,9 +1539,7 @@ Widget _filterDropdown(
     );
   }
 
-  Future<void> _navigateTo(
-    PartnerDetailedInfo store,
-  ) async {
+  Future<void> _navigateTo(PartnerDetailedInfo store) async {
     if (store.latitude == null || store.longitude == null) {
       CustomSnackBar.showWarning(
         context,
@@ -1627,12 +1548,7 @@ Widget _filterDropdown(
       return;
     }
 
-    await MapLauncher.openMap(
-      geo.LatLng(
-        store.latitude!,
-        store.longitude!,
-      ),
-    );
+    await MapLauncher.openMap(geo.LatLng(store.latitude!, store.longitude!));
   }
 
   Widget _mapView(List<PartnerDetailedInfo> stores) {
@@ -1640,24 +1556,17 @@ Widget _filterDropdown(
     final colorScheme = themeData.colorScheme;
 
     final mapStores = stores
-        .where(
-          (store) =>
-              store.latitude != null &&
-              store.longitude != null,
-        )
+        .where((store) => store.latitude != null && store.longitude != null)
         .toList();
 
     final center = _position != null
-        ? google_maps.LatLng(
-            _position!.latitude,
-            _position!.longitude,
-          )
+        ? google_maps.LatLng(_position!.latitude, _position!.longitude)
         : mapStores.isNotEmpty
-            ? google_maps.LatLng(
-                mapStores.first.latitude!,
-                mapStores.first.longitude!,
-              )
-            : null;
+        ? google_maps.LatLng(
+            mapStores.first.latitude!,
+            mapStores.first.longitude!,
+          )
+        : null;
 
     if (center == null) {
       return Center(
@@ -1688,17 +1597,10 @@ Widget _filterDropdown(
           markers: {
             for (final store in mapStores)
               google_maps.Marker(
-                markerId: google_maps.MarkerId(
-                  'store-${store.id}',
-                ),
-                position: google_maps.LatLng(
-                  store.latitude!,
-                  store.longitude!,
-                ),
+                markerId: google_maps.MarkerId('store-${store.id}'),
+                position: google_maps.LatLng(store.latitude!, store.longitude!),
                 infoWindow: google_maps.InfoWindow(
-                  title: store.shopName ??
-                      store.name ??
-                      'Retailer',
+                  title: store.shopName ?? store.name ?? 'Retailer',
                   snippet: store.address,
                 ),
               ),
