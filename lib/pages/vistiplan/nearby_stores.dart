@@ -11,14 +11,14 @@ import 'package:dms_app/utils/animated_route.dart';
 import 'package:dms_app/utils/phone_dialer_opener.dart';
 import 'package:dms_app/utils/string_utils.dart';
 import 'package:dms_app/widgets/app_snackbar.dart';
-import 'package:dms_app/widgets/google_map_utils.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart' as flutter_map;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:geocoding/geocoding.dart' as native_geocoding;
 import 'package:geolocator/geolocator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart' as google_maps;
 import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart' as geo;
+import 'package:url_launcher/url_launcher.dart';
 
 final approvedNearbyVisitsProvider = FutureProvider.autoDispose<List<Visit>>((
   ref,
@@ -235,6 +235,114 @@ class StoreRouteBox extends StatefulWidget {
         '${currentLongitude.toStringAsFixed(5)}>'
         '${storeLatitude.toStringAsFixed(5)},'
         '${storeLongitude.toStringAsFixed(5)}';
+  }
+
+  static Future<Map<String, StoreRouteInfo>> fetchRoutesForStores({
+    required double? currentLatitude,
+    required double? currentLongitude,
+    required List<PartnerDetailedInfo> stores,
+  }) async {
+    if (currentLatitude == null || currentLongitude == null) {
+      return const {};
+    }
+
+    final storesWithCoordinates = stores
+        .where((store) => store.latitude != null && store.longitude != null)
+        .toList();
+    final results = <String, StoreRouteInfo>{};
+    final uncachedStores = <PartnerDetailedInfo>[];
+
+    for (final store in storesWithCoordinates) {
+      final key = _key(
+        currentLatitude,
+        currentLongitude,
+        store.latitude!,
+        store.longitude!,
+      );
+      final cached = _cache[key];
+      if (cached == null) {
+        uncachedStores.add(store);
+      } else {
+        results[key] = cached;
+      }
+    }
+
+    final dio = Dio(
+      BaseOptions(
+        connectTimeout: const Duration(seconds: 12),
+        receiveTimeout: const Duration(seconds: 12),
+      ),
+    );
+
+    for (var start = 0; start < uncachedStores.length; start += 40) {
+      final chunk = uncachedStores.skip(start).take(40).toList();
+      final coordinates = [
+        '$currentLongitude,$currentLatitude',
+        for (final store in chunk) '${store.longitude},${store.latitude}',
+      ];
+
+      try {
+        final response = await dio.get(
+          'https://router.project-osrm.org/table/v1/driving/'
+          '${coordinates.join(';')}',
+          queryParameters: {
+            'sources': '0',
+            'destinations': List.generate(
+              chunk.length,
+              (index) => '${index + 1}',
+            ).join(';'),
+            'annotations': 'distance,duration',
+          },
+          options: Options(headers: {'Accept': 'application/json'}),
+        );
+
+        final data = response.data;
+        if (data is! Map<String, dynamic> || data['code'] != 'Ok') {
+          continue;
+        }
+
+        final distanceRows = data['distances'];
+        final durationRows = data['durations'];
+        if (distanceRows is! List ||
+            distanceRows.isEmpty ||
+            distanceRows.first is! List ||
+            durationRows is! List ||
+            durationRows.isEmpty ||
+            durationRows.first is! List) {
+          continue;
+        }
+
+        final distances = distanceRows.first as List;
+        final durations = durationRows.first as List;
+        for (var index = 0; index < chunk.length; index++) {
+          if (index >= distances.length || index >= durations.length) continue;
+
+          final distance = (distances[index] as num?)?.toDouble();
+          final duration = (durations[index] as num?)?.toDouble();
+          if (distance == null || duration == null) continue;
+
+          final store = chunk[index];
+          final key = _key(
+            currentLatitude,
+            currentLongitude,
+            store.latitude!,
+            store.longitude!,
+          );
+          final route = StoreRouteInfo(
+            distanceKm: distance / 1000,
+            durationMinutes: (duration / 60).ceil() < 1
+                ? 1
+                : (duration / 60).ceil(),
+          );
+          _cache[key] = route;
+          results[key] = route;
+        }
+      } catch (_) {
+        // Keep straight-line distance and ETA as a visible fallback.
+      }
+    }
+
+    return results;
   }
 
   @override
@@ -1738,65 +1846,33 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
       return;
     }
 
-    await MapLauncher.openMap(geo.LatLng(store.latitude!, store.longitude!));
+    final latitude = store.latitude!;
+    final longitude = store.longitude!;
+    final origin = _position;
+    final Uri uri;
+    if (origin != null) {
+      uri = Uri.https('www.openstreetmap.org', '/directions', {
+        'engine': 'fossgis_osrm_car',
+        'route': '${origin.latitude},${origin.longitude};$latitude,$longitude',
+      });
+    } else {
+      uri = Uri.https('www.openstreetmap.org', '/', {
+        'mlat': '$latitude',
+        'mlon': '$longitude',
+      }).replace(fragment: 'map=16/$latitude/$longitude');
+    }
+
+    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened && mounted) {
+      CustomSnackBar.showWarning(context, 'Could not open OpenStreetMap.');
+    }
   }
 
   Widget _mapView(List<PartnerDetailedInfo> stores) {
-    final themeData = Theme.of(context);
-    final colorScheme = themeData.colorScheme;
-
-    final mapStores = stores
-        .where((store) => store.latitude != null && store.longitude != null)
-        .toList();
-
-    final center = _position != null
-        ? google_maps.LatLng(_position!.latitude, _position!.longitude)
-        : mapStores.isNotEmpty
-        ? google_maps.LatLng(
-            mapStores.first.latitude!,
-            mapStores.first.longitude!,
-          )
-        : null;
-
-    if (center == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            'No map locations are available.',
-            textAlign: TextAlign.center,
-            style: themeData.textTheme.bodyMedium?.copyWith(
-              color: colorScheme.tertiaryFixed,
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(14),
-        child: google_maps.GoogleMap(
-          initialCameraPosition: google_maps.CameraPosition(
-            target: center,
-            zoom: 13,
-          ),
-          myLocationEnabled: _position != null,
-          myLocationButtonEnabled: _position != null,
-          markers: {
-            for (final store in mapStores)
-              google_maps.Marker(
-                markerId: google_maps.MarkerId('store-${store.id}'),
-                position: google_maps.LatLng(store.latitude!, store.longitude!),
-                infoWindow: google_maps.InfoWindow(
-                  title: store.shopName ?? store.name ?? 'Retailer',
-                  snippet: store.address,
-                ),
-              ),
-          },
-        ),
-      ),
+    return _NearbyStoresMap(
+      stores: stores,
+      currentLatitude: _position?.latitude,
+      currentLongitude: _position?.longitude,
     );
   }
 
@@ -1834,6 +1910,406 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _NearbyStoresMap extends StatefulWidget {
+  final List<PartnerDetailedInfo> stores;
+  final double? currentLatitude;
+  final double? currentLongitude;
+
+  const _NearbyStoresMap({
+    required this.stores,
+    required this.currentLatitude,
+    required this.currentLongitude,
+  });
+
+  @override
+  State<_NearbyStoresMap> createState() => _NearbyStoresMapState();
+}
+
+class _NearbyStoresMapState extends State<_NearbyStoresMap> {
+  late final flutter_map.MapController _mapController;
+  Map<String, StoreRouteInfo> _routes = const {};
+  bool _loadingRoutes = false;
+  int _requestId = 0;
+
+  String _signature(
+    List<PartnerDetailedInfo> stores,
+    double? latitude,
+    double? longitude,
+  ) {
+    return '$latitude,$longitude|${stores.map((store) => '${store.id}:${store.latitude},${store.longitude}').join(';')}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _mapController = flutter_map.MapController();
+    _loadRoutes();
+  }
+
+  @override
+  void didUpdateWidget(covariant _NearbyStoresMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_signature(
+          oldWidget.stores,
+          oldWidget.currentLatitude,
+          oldWidget.currentLongitude,
+        ) !=
+        _signature(
+          widget.stores,
+          widget.currentLatitude,
+          widget.currentLongitude,
+        )) {
+      _loadRoutes();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _fitAllMarkers();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadRoutes() async {
+    final requestId = ++_requestId;
+    if (widget.currentLatitude == null || widget.currentLongitude == null) {
+      setState(() {
+        _routes = const {};
+        _loadingRoutes = false;
+      });
+      return;
+    }
+
+    setState(() => _loadingRoutes = true);
+    final routes = await StoreRouteBox.fetchRoutesForStores(
+      currentLatitude: widget.currentLatitude,
+      currentLongitude: widget.currentLongitude,
+      stores: widget.stores,
+    );
+    if (!mounted || requestId != _requestId) return;
+
+    setState(() {
+      _routes = routes;
+      _loadingRoutes = false;
+    });
+  }
+
+  void _fitAllMarkers() {
+    final points = <geo.LatLng>[
+      for (final store in widget.stores)
+        if (store.latitude != null && store.longitude != null)
+          geo.LatLng(store.latitude!, store.longitude!),
+      if (widget.currentLatitude != null && widget.currentLongitude != null)
+        geo.LatLng(widget.currentLatitude!, widget.currentLongitude!),
+    ];
+
+    if (points.isEmpty) return;
+    if (points.length == 1) {
+      _mapController.move(points.first, 15);
+      return;
+    }
+
+    _mapController.fitCamera(
+      flutter_map.CameraFit.bounds(
+        bounds: flutter_map.LatLngBounds.fromPoints(points),
+        padding: const EdgeInsets.all(48),
+        maxZoom: 15,
+      ),
+    );
+  }
+
+  String _routeKey(PartnerDetailedInfo store) {
+    return StoreRouteBox._key(
+      widget.currentLatitude!,
+      widget.currentLongitude!,
+      store.latitude!,
+      store.longitude!,
+    );
+  }
+
+  double? _straightDistanceKm(PartnerDetailedInfo store) {
+    if (widget.currentLatitude == null ||
+        widget.currentLongitude == null ||
+        store.latitude == null ||
+        store.longitude == null) {
+      return null;
+    }
+    return const geo.Distance().as(
+      geo.LengthUnit.Kilometer,
+      geo.LatLng(widget.currentLatitude!, widget.currentLongitude!),
+      geo.LatLng(store.latitude!, store.longitude!),
+    );
+  }
+
+  String _routeSummary(PartnerDetailedInfo store) {
+    if (store.latitude == null || store.longitude == null) {
+      return 'Store location unavailable';
+    }
+    if (widget.currentLatitude == null || widget.currentLongitude == null) {
+      return 'Current location unavailable';
+    }
+
+    final route = _routes[_routeKey(store)];
+    if (route != null) {
+      final distance = route.distanceKm.toStringAsFixed(
+        route.distanceKm < 10 ? 1 : 0,
+      );
+      return 'Road: $distance km · ${route.durationMinutes} min';
+    }
+
+    final directDistance = _straightDistanceKm(store);
+    if (directDistance == null) return 'Route unavailable';
+    final distance = directDistance.toStringAsFixed(
+      directDistance < 10 ? 1 : 0,
+    );
+    return 'Direct: ~$distance km · ~${(directDistance * 2).ceil()} min';
+  }
+
+  String _markerSnippet(PartnerDetailedInfo store) {
+    final summary = _routeSummary(store);
+    return summary.startsWith('Direct:') ? '$summary (estimate)' : summary;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final mapStores = widget.stores
+        .where((store) => store.latitude != null && store.longitude != null)
+        .toList();
+    final center =
+        widget.currentLatitude != null && widget.currentLongitude != null
+        ? geo.LatLng(widget.currentLatitude!, widget.currentLongitude!)
+        : mapStores.isNotEmpty
+        ? geo.LatLng(mapStores.first.latitude!, mapStores.first.longitude!)
+        : null;
+
+    return Column(
+      children: [
+        Expanded(
+          flex: 3,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(14),
+              child: center == null
+                  ? Center(
+                      child: Text(
+                        'No retailer coordinates are available.',
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colors.tertiaryFixed,
+                        ),
+                      ),
+                    )
+                  : flutter_map.FlutterMap(
+                      mapController: _mapController,
+                      options: flutter_map.MapOptions(
+                        initialCenter: center,
+                        initialZoom: 12,
+                        onMapReady: _fitAllMarkers,
+                      ),
+                      children: [
+                        flutter_map.TileLayer(
+                          urlTemplate:
+                              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                          userAgentPackageName: 'com.tirzok.tirzokdms',
+                        ),
+                        flutter_map.MarkerLayer(
+                          markers: [
+                            for (
+                              var index = 0;
+                              index < mapStores.length;
+                              index++
+                            )
+                              flutter_map.Marker(
+                                point: geo.LatLng(
+                                  mapStores[index].latitude!,
+                                  mapStores[index].longitude!,
+                                ),
+                                width: 42,
+                                height: 42,
+                                child: Tooltip(
+                                  message:
+                                      '${mapStores[index].shopName ?? mapStores[index].name ?? 'Retailer'}\n'
+                                      '${_markerSnippet(mapStores[index])}',
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: colors.primary,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: colors.surface,
+                                        width: 2,
+                                      ),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(
+                                            alpha: 0.25,
+                                          ),
+                                          blurRadius: 4,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      '${index + 1}',
+                                      style: TextStyle(
+                                        color: colors.onPrimary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (widget.currentLatitude != null &&
+                                widget.currentLongitude != null)
+                              flutter_map.Marker(
+                                point: geo.LatLng(
+                                  widget.currentLatitude!,
+                                  widget.currentLongitude!,
+                                ),
+                                width: 40,
+                                height: 40,
+                                child: Tooltip(
+                                  message: 'Your current location',
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: colors.tertiary,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: colors.surface,
+                                        width: 2,
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.my_location,
+                                      color: colors.onTertiary,
+                                      size: 20,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        flutter_map.SimpleAttributionWidget(
+                          source: const Text('OpenStreetMap contributors'),
+                          onTap: () {
+                            launchUrl(
+                              Uri.https('www.openstreetmap.org', '/copyright'),
+                              mode: LaunchMode.externalApplication,
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+        Expanded(
+          flex: 2,
+          child: Container(
+            decoration: BoxDecoration(
+              color: colors.surface,
+              border: Border(top: BorderSide(color: colors.outlineVariant)),
+            ),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Store distances & travel times',
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: colors.primaryContainer
+                          ),
+                        ),
+                      ),
+                      if (_loadingRoutes)
+                        const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.separated(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    itemCount: widget.stores.length,
+                    separatorBuilder: (context, index) =>
+                        Divider(height: 1, color: colors.outlineVariant),
+                    itemBuilder: (context, index) {
+                      final store = widget.stores[index];
+                      final hasCoordinates =
+                          store.latitude != null && store.longitude != null;
+
+                      return ListTile(
+                        dense: true,
+                        visualDensity: VisualDensity.compact,
+                        leading: CircleAvatar(
+                          radius: 15,
+                          backgroundColor: colors.primaryContainer,
+                          child: Text(
+                            '${index + 1}',
+                            style: TextStyle(
+                              color: colors.primary,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        title: Text(
+                          store.shopName ?? store.name ?? 'Retailer',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                              color: colors.tertiaryFixed,
+
+                            ),
+                        ),
+                        subtitle: Text(
+                          _routeSummary(store),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: colors.tertiaryFixed,
+
+                            ),
+                        ),
+                        trailing: hasCoordinates
+                            ? Icon(
+                                Icons.location_on_outlined,
+                                color: colors.primary,
+                                size: 19,
+                              )
+                            : null,
+                        onTap: !hasCoordinates
+                            ? null
+                            : () {
+                                _mapController.move(
+                                  geo.LatLng(store.latitude!, store.longitude!),
+                                  15,
+                                );
+                              },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
