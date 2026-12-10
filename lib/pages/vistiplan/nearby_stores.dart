@@ -20,6 +20,9 @@ import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart' as geo;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:dms_app/widgets/google_map_utils.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart' as google_maps;
+
 final approvedNearbyVisitsProvider = FutureProvider.autoDispose<List<Visit>>((
   ref,
 ) async {
@@ -1481,203 +1484,223 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
     );
   }
 
-  Widget _storeCard(int index, PartnerDetailedInfo store, Visit? visit) {
-    final themeData = Theme.of(context);
-    final colorScheme = themeData.colorScheme;
+Widget _storeCard(int index, PartnerDetailedInfo store, Visit? visit) {
+  final themeData = Theme.of(context);
+  final colorScheme = themeData.colorScheme;
 
-    final distanceKm = _distanceKm(store);
-    final status = visit?.statusDisplay ?? 'Approved';
+  final distanceKm = _distanceKm(store);
+  final status = visit?.statusDisplay ?? 'Approved';
 
-    final statusColor =
-        visit?.status?.color ??
-        (visit?.status == VisitStatus.done
-            ? const Color(0xFF21865B)
-            : visit?.status == VisitStatus.missed
-            ? colorScheme.error
-            : colorScheme.tertiaryFixed);
+  final statusColor =
+      visit?.status?.color ??
+      (visit?.status == VisitStatus.done
+          ? const Color(0xFF21865B)
+          : visit?.status == VisitStatus.missed
+              ? colorScheme.error
+              : colorScheme.tertiaryFixed);
 
-    final imageUrl = _imageUrl(store.imageUrl);
+  return Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: colorScheme.surface,
+      borderRadius: BorderRadius.circular(15),
+      border: Border.all(color: colorScheme.outlineVariant),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withAlpha(15),
+          blurRadius: 8,
+          offset: const Offset(0, 2),
+        ),
+      ],
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // HEADER: Retailer number, name and ID
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            CircleAvatar(
+              radius: 15,
+              backgroundColor: colorScheme.primary,
+              child: Text(
+                '$index',
+                style: TextStyle(
+                  color: colorScheme.surface,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    store.shopName ?? store.name ?? 'Retailer',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: themeData.textTheme.bodyMedium?.copyWith(
+                      color: colorScheme.onSecondaryContainer,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'ID: ${store.id ?? '—'}',
+                    style: themeData.textTheme.labelSmall?.copyWith(
+                      color: colorScheme.tertiaryFixed,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
 
-    return Container(
-      padding: const EdgeInsets.all(11),
-      decoration: BoxDecoration(
-        color: colorScheme.surface,
-        borderRadius: BorderRadius.circular(15),
-        border: Border.all(color: colorScheme.outlineVariant),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(15),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+        const SizedBox(height: 12),
+
+        // STATUS AND DISTANCE
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _statusBadge(status, statusColor),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: _storeRouteBox(store, distanceKm),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 12),
+        Divider(
+          height: 1,
+          thickness: 0.7,
+          color: colorScheme.outlineVariant,
+        ),
+        const SizedBox(height: 10),
+
+        // LOCATION
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.location_on_outlined,
+              size: 17,
+              color: colorScheme.tertiaryFixed,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: StoreLocationText(
+                latitude: store.latitude,
+                longitude: store.longitude,
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 10),
+
+        // VISIT DATE
+        _storeDetailRow(
+          Icons.calendar_today_outlined,
+          'Visit date',
+          visit?.visitDate ?? 'Today',
+          themeData,
+          colorScheme,
+        ),
+
+        const SizedBox(height: 7),
+
+        // PURPOSE
+        _storeDetailRow(
+          Icons.flag_outlined,
+          'Purpose',
+          _visitPurpose(visit),
+          themeData,
+          colorScheme,
+        ),
+
+        const SizedBox(height: 7),
+
+        // PRIORITY
+        _storeDetailRow(
+          Icons.low_priority,
+          'Priority',
+          visit?.priority ?? '—',
+          themeData,
+          colorScheme,
+        ),
+
+        if (visit?.expectedTime != null) ...[
+          const SizedBox(height: 7),
+          _storeDetailRow(
+            Icons.access_time,
+            'Expected',
+            doubleToAmPm(visit!.expectedTime!),
+            themeData,
+            colorScheme,
           ),
         ],
+
+        const SizedBox(height: 12),
+
+        // ACTIONS
+        _storeActions(store, visit),
+      ],
+    ),
+  );
+}
+
+Widget _storeDetailRow(
+  IconData icon,
+  String label,
+  String value,
+  ThemeData themeData,
+  ColorScheme colorScheme,
+) {
+  return Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Icon(
+        icon,
+        size: 15,
+        color: colorScheme.tertiaryFixed,
       ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final compact = constraints.maxWidth < 350;
-
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  CircleAvatar(
-                    radius: 13,
-                    backgroundColor: colorScheme.primary,
-                    child: Text(
-                      '$index',
-                      style: TextStyle(
-                        color: colorScheme.surface,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 7),
-                  // ClipRRect(
-                  //   borderRadius: BorderRadius.circular(9),
-                  //   child: SizedBox(
-                  //     width: 48,
-                  //     height: 48,
-                  //     child: imageUrl == null
-                  //         ? _imagePlaceholder(store, colorScheme)
-                  //         : CachedNetworkImage(
-                  //             imageUrl: imageUrl,
-                  //             fit: BoxFit.cover,
-                  //             placeholder: (context, url) =>
-                  //                 _imagePlaceholder(store, colorScheme),
-                  //             errorWidget: (context, url, error) =>
-                  //                 _imagePlaceholder(store, colorScheme),
-                  //           ),
-                  //   ),
-                  // ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          store.shopName ?? store.name ?? 'Retailer',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: themeData.textTheme.bodyMedium?.copyWith(
-                            color: colorScheme.onSecondaryContainer,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          'ID: ${store.id ?? '—'}',
-                          style: themeData.textTheme.labelSmall?.copyWith(
-                            color: colorScheme.tertiaryFixed,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (!compact) ...[
-                    const SizedBox(width: 6),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        _statusBadge(status, statusColor),
-                        const SizedBox(height: 5),
-                        _storeRouteBox(store, distanceKm),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
-
-              if (compact) ...[
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(child: _statusBadge(status, statusColor)),
-                    const SizedBox(width: 8),
-                    _storeRouteBox(store, distanceKm),
-                  ],
-                ),
-              ],
-
-              const SizedBox(height: 8),
-
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.location_on_outlined,
-                    size: 15,
-                    color: colorScheme.tertiaryFixed,
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: StoreLocationText(
-                      latitude: store.latitude,
-                      longitude: store.longitude,
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: 4),
-
-              Text(
-                'Visit date: ${visit?.visitDate ?? 'Today'}',
-                style: themeData.textTheme.labelSmall?.copyWith(
-                  color: colorScheme.tertiaryFixed,
-                ),
-              ),
-
-              const SizedBox(height: 3),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Purpose: ${_visitPurpose(visit)}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: themeData.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.tertiaryFixed,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      'Priority: ${visit?.priority ?? '—'}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.end,
-                      style: themeData.textTheme.labelSmall?.copyWith(
-                        color: colorScheme.tertiaryFixed,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-
-              if (visit?.expectedTime != null) ...[
-                const SizedBox(height: 3),
-                Text(
-                  'Expected: ${doubleToAmPm(visit!.expectedTime!)}',
-                  style: themeData.textTheme.labelSmall?.copyWith(
-                    color: colorScheme.tertiaryFixed,
-                  ),
-                ),
-              ],
-
-              const SizedBox(height: 8),
-
-              _storeActions(store, visit),
-            ],
-          );
-        },
+      const SizedBox(width: 7),
+      SizedBox(
+        width: 82,
+        child: Text(
+          label,
+          style: themeData.textTheme.labelSmall?.copyWith(
+            color: colorScheme.tertiaryFixed,
+          ),
+        ),
       ),
-    );
-  }
+      const SizedBox(width: 5),
+      Expanded(
+        child: Text(
+          value,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: themeData.textTheme.labelSmall?.copyWith(
+            color: colorScheme.onSecondaryContainer,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    ],
+  );
+}
 
   Widget _statusBadge(String status, Color statusColor) {
     return Container(
@@ -1846,33 +1869,65 @@ class _NearbyStoresPageState extends ConsumerState<NearbyStoresPage> {
       return;
     }
 
-    final latitude = store.latitude!;
-    final longitude = store.longitude!;
-    final origin = _position;
-    final Uri uri;
-    if (origin != null) {
-      uri = Uri.https('www.openstreetmap.org', '/directions', {
-        'engine': 'fossgis_osrm_car',
-        'route': '${origin.latitude},${origin.longitude};$latitude,$longitude',
-      });
-    } else {
-      uri = Uri.https('www.openstreetmap.org', '/', {
-        'mlat': '$latitude',
-        'mlon': '$longitude',
-      }).replace(fragment: 'map=16/$latitude/$longitude');
-    }
-
-    final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!opened && mounted) {
-      CustomSnackBar.showWarning(context, 'Could not open OpenStreetMap.');
-    }
+    await MapLauncher.openMap(geo.LatLng(store.latitude!, store.longitude!));
   }
 
   Widget _mapView(List<PartnerDetailedInfo> stores) {
-    return _NearbyStoresMap(
-      stores: stores,
-      currentLatitude: _position?.latitude,
-      currentLongitude: _position?.longitude,
+    final themeData = Theme.of(context);
+    final colorScheme = themeData.colorScheme;
+
+    final mapStores = stores
+        .where((store) => store.latitude != null && store.longitude != null)
+        .toList();
+
+    final center = _position != null
+        ? google_maps.LatLng(_position!.latitude, _position!.longitude)
+        : mapStores.isNotEmpty
+        ? google_maps.LatLng(
+            mapStores.first.latitude!,
+            mapStores.first.longitude!,
+          )
+        : null;
+
+    if (center == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'No map locations are available.',
+            textAlign: TextAlign.center,
+            style: themeData.textTheme.bodyMedium?.copyWith(
+              color: colorScheme.tertiaryFixed,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: google_maps.GoogleMap(
+          initialCameraPosition: google_maps.CameraPosition(
+            target: center,
+            zoom: 13,
+          ),
+          myLocationEnabled: _position != null,
+          myLocationButtonEnabled: _position != null,
+          markers: {
+            for (final store in mapStores)
+              google_maps.Marker(
+                markerId: google_maps.MarkerId('store-${store.id}'),
+                position: google_maps.LatLng(store.latitude!, store.longitude!),
+                infoWindow: google_maps.InfoWindow(
+                  title: store.shopName ?? store.name ?? 'Retailer',
+                  snippet: store.address,
+                ),
+              ),
+          },
+        ),
+      ),
     );
   }
 
